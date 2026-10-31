@@ -137,7 +137,7 @@ const SITE = 'https://talmud.edu.gov.il';
 const INST_00_URL = `${SITE}/Institutes/InstitutesDetails.aspx?InstituteID=99900`;
 const ST_00_600_URL = `${SITE}/StudyType/StudyTypeDetails.aspx`; // F3: דרך הגריד, בלי query
 const ST_16_600_DIRECT = `${SITE}/StudyType/StudyTypeDetails.aspx?InstituteStudyTypeID=99600&InstituteID=99916`;
-const TREE_HREFS = ["javascript:__doPostBack('ctl00$ucTalmudSideBar$tvTalmud','sמוסד לדוגמה\\00')", "javascript:__doPostBack('ctl00$ucTalmudSideBar$tvTalmud','sמוסד לדוגמה\\16')"];
+const TREE_HREFS = ["javascript:__doPostBack('ctl00$ucTalmudSideBar$tvTalmud','sמוסד לדוגמה\\\\00')", "javascript:__doPostBack('ctl00$ucTalmudSideBar$tvTalmud','sמוסד לדוגמה\\\\16')"];
 const ABSORB_BASE = 'ContentPlaceHolder1_tabStudyTypeDetails_StudentList_ucStudentsSearchDetails';
 const fakeLocation = (href) => ({ href, protocol: 'https:', host: 'talmud.edu.gov.il', origin: SITE });
 

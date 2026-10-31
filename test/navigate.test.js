@@ -107,11 +107,11 @@ test('parseSelectedRowIndex / gridPageSignature', () => {
 
 // ─── עץ ─────────────────────────────────────────────────────────────────────
 const hrefs = [
-  "javascript:__doPostBack('ctl00$ucTalmudSideBar$tvTalmud','sמוסד לדוגמה\\00')",
-  "javascript:__doPostBack('ctl00$ucTalmudSideBar$tvTalmud','sמוסד לדוגמה\\00\\(720)כולל')",
-  "javascript:__doPostBack('ctl00$ucTalmudSideBar$tvTalmud','sמוסד לדוגמה\\07')",
-  "javascript:__doPostBack('ctl00$ucTalmudSideBar$tvTalmud','sמוסד לדוגמה\\16')",
-  "javascript:__doPostBack('ctl00$ucTalmudSideBar$tvTalmud','sמוסד לדוגמה\\26')",
+  "javascript:__doPostBack('ctl00$ucTalmudSideBar$tvTalmud','sמוסד לדוגמה\\\\00')",
+  "javascript:__doPostBack('ctl00$ucTalmudSideBar$tvTalmud','sמוסד לדוגמה\\\\00\\\\(720)כולל')",
+  "javascript:__doPostBack('ctl00$ucTalmudSideBar$tvTalmud','sמוסד לדוגמה\\\\07')",
+  "javascript:__doPostBack('ctl00$ucTalmudSideBar$tvTalmud','sמוסד לדוגמה\\\\16')",
+  "javascript:__doPostBack('ctl00$ucTalmudSideBar$tvTalmud','sמוסד לדוגמה\\\\26')",
 ];
 test('findBranchHref / branchesFromTreeHrefs / parsePostbackHref', () => {
   assert.equal(findBranchHref(hrefs, '00'), 0);
