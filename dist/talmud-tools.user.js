@@ -1023,7 +1023,8 @@ const LOGO_DATA_URI = 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAaQAAAGkCAI
 // מה שמושך את העין: סרגל-השלבים ושורת-המצב (איפה אוחזים), ואזורי "הכנה" / "תוצאות" המופרדים. כל השאר ממושמע.
 
 
-const PANEL_VERSION = '4.0';
+// הגרסה המלאה, זהה ל-package.json (נבדק ב-test/build.test.js): כך רואים בחלונית וביומן איזו גרסה באמת נטענה.
+const PANEL_VERSION = '4.0.4';
 const PANEL_WARNING = 'הכלי לוחץ בשבילך באתר. כל פעולה היא באחריותך: בדוק את התוצאות באתר.';
 const UI_KEY = 'tt.ui';
 const tools = [];
