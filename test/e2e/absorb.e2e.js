@@ -303,6 +303,19 @@ describe('קליטת תלמידים — סביבת דמה', () => {
     } finally { await context.close(); }
   });
 
+  test('#5 תלמיד שהוכנס פעם אחת, וסוג הלימוד שלו תוקן ב"תקן והרץ שוב" → לא נחשב כפול, והאישור עובד', async () => {
+    const { context, page } = await session(TWICE);
+    try {
+      await runAbsorb(page, `00${T}600${T}123456782`, { startUrl: URLS.institute(99900) });
+      await page.click('#tt-absorb-keep-attention');
+      await page.fill('input[data-k="studyType"]:visible, select[data-k="studyType"]:visible', '720').catch(() => page.selectOption('select[data-k="studyType"]:visible', '720'));
+      await page.check('#tt-absorb-continue-same');
+      await page.click(ABSORB_SEL.start);
+      await waitForRunDone(page);
+      assert.deepEqual((await readResults(page)).map((r) => [r.studyType, r.status]), [['720', 'נקלט']], await readLog(page));
+    } finally { await context.close(); }
+  });
+
   test('#5 השורה הראשונה של התלמיד נקלטה אך לא אומתה → השנייה לא מסיימת אותה', async () => {
     const { context, page } = await session(SAME);
     try {

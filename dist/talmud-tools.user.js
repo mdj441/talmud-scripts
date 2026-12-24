@@ -3299,9 +3299,9 @@ function analyzeCurrentGrid(identity, search) {
 }
 // #5: אותו תלמיד ברשימה גם בסוג לימוד (או סניף) אחר, בכל מקום ברשימה: לפני השורה הזו או אחריה, ובלי קשר לתוצאה שלו שם. אישור
 // "רשום כבר במוסד זה" היה מסיים רישום שהרשימה עצמה מבקשת, ולכן לא מאשרים לבד. נספרות גם שורות שלא רצות (S.listed).
-function otherRowOfStudent(task) {
+function otherRowOfStudent(task, rows = S.queue.concat(S.listed)) {
   const id = absorbNormalizeId(task.identity);
-  return S.queue.concat(S.listed).find((t) => absorbNormalizeId(t.identity) === id
+  return rows.find((t) => absorbNormalizeId(t.identity) === id
     && (String(t.studyType) !== String(task.studyType) || normalizeBranch(t.branch) !== normalizeBranch(task.branch))) || null;
 }
 // "נחסם" עם הודעת האתר: ל"רשום במוסד אחר" ול"רשום כבר במוסד זה" (#5) יש פתרון בסימון אישור, אם עוד לא סומן; לכל חלונית אחרת, הוראה כללית.
@@ -4013,7 +4013,8 @@ async function runQueue() {
 }
 
 // מחזיר false כשלשונית אחרת רצה (ממצא 5); אחרת את ה-Promise של הריצה.
-// #5: ‏listed = כל שורות הטבלה, גם מי שלא ירוץ. ‏rerun = המשך של הריצה הקודמת: בטבלה נשאר רק מי שדורש טיפול, ולכן מצרפים את הרשימה שלה.
+// #5: ‏listed = כל שורות הטבלה, גם מי שלא ירוץ. ‏rerun = המשך של הריצה הקודמת: בטבלה נשאר רק מי שדורש טיפול, ולכן מצרפים ממנה
+// את מי שהופיע בה פעמיים (ורק אותו: מי שהופיע פעם אחת וסוג הלימוד שלו תוקן אינו כפול).
 async function absorbStartRun(tasks, { listed = [], rerun = false } = {}) {
   if (!takeRunLock('התחלה')) return false;
   clearAbsorbStop();
@@ -4022,7 +4023,8 @@ async function absorbStartRun(tasks, { listed = [], rerun = false } = {}) {
   absorbResetRun();
   absorbResetLandings();
   S.queue = Array.isArray(tasks) ? tasks.slice() : [];
-  S.listed = listed.concat((rerun && (loadAbsorbLastResults() || {}).listed) || []);
+  const before = (rerun && (loadAbsorbLastResults() || {}).listed) || [];
+  S.listed = listed.concat(before.filter((r) => otherRowOfStudent(r, before)));
   S.startedAt = new Date().toISOString();
   S.continueOtherInstitute = continueOtherInstituteFromPanel();
   if (S.continueOtherInstitute) log('[התחלה] "אשר המשך" מסומן: אזהרת "רשום כבר במוסד אחר" תאושר אוטומטית');
