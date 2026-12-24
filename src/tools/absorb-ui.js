@@ -492,7 +492,8 @@ function renderStaleQueue(info) {
   const why = info.reason === 'foreign-page'
     ? `הדף הזה אינו חלק מהקליטה, ולכן הכלי לא ממשיך לבד. "המשך" יעבור לדף סוג-הלימוד של התלמיד הבא. ${OTHER_TAB_PAUSED_HINT}`
     : 'עבר זמן רב, ולכן הכלי לא ממשיך לבד.';
-  setHtml(`${P}-stale`, `<b>הריצה נקטעה</b> (למשל החיבור לאתר פג) אחרי ${esc(done)} מתוך ${esc(info.total || 0)} תלמידים${ageMin === null ? '' : `, לפני ${esc(ageMin)} דקות`}. ${esc(why)}
+  const ended = info.endedPrevious ? '<br><b>שים לב:</b> לפני הקטיעה הכלי אישר מעבר סוג לימוד, וייתכן שהלימודים הקודמים של תלמיד אחד כבר הסתיימו. "המשך" בודק אותו ומשלים את הקליטה.' : '';
+  setHtml(`${P}-stale`, `<b>הריצה נקטעה</b> (למשל החיבור לאתר פג) אחרי ${esc(done)} מתוך ${esc(info.total || 0)} תלמידים${ageMin === null ? '' : `, לפני ${esc(ageMin)} דקות`}. ${esc(why)}${ended}
     ${buttonsRowHtml([
       { id: `${P}-stale-go`, label: 'המשך מהתלמיד הבא', kind: 'primary', size: 'small' },
       { id: `${P}-stale-clear`, label: 'בטל את השאר', kind: 'danger', size: 'small' },
@@ -506,9 +507,10 @@ function renderStaleQueue(info) {
       .catch((e) => { log('[המשך] כשל: ' + (e && e.message)); setRunning(false); });
   });
   $el(`${P}-stale-clear`).addEventListener('click', () => {
-    absorbDiscardSavedQueue();
+    const discarded = absorbDiscardSavedQueue();
     renderStaleQueue(null);
     setRunning(false);
+    if (!discarded) return; // התוצאות מוצגות (onDone), עם אזהרה על תלמיד שהרישום הקודם שלו אולי הסתיים
     ui.status('הריצה שנקטעה בוטלה. אפשר להתחיל ריצה חדשה');
     grid.refresh();
   });

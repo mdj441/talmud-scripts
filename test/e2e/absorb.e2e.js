@@ -240,6 +240,59 @@ describe('קליטת תלמידים — סביבת דמה', () => {
     } finally { await context.close(); }
   });
 
+  test('#5 פעיל ב-700 ומופיע ברשימה ב-600 וגם ב-700: בשני הסדרים, עם אישור ובלעדיו, הרישום ב-700 נשמר, והכפתור לא מציע לאשר', async () => {
+    for (const [first, second, approveSame] of [['600', '700', true], ['700', '600', true], ['600', '700', false]]) {
+      const { context, page } = await session(SAME);
+      try {
+        const run = await runAbsorb(page, `00${T}${first}${T}012345678\n00${T}${second}${T}012345678`, { startUrl: URLS.institute(99900), approveSame });
+        const by = Object.fromEntries(run.results.map((r) => [r.studyType, r]));
+        assert.deepEqual([by['600'].status, by['700'].status], ['נחסם: רשום כבר במוסד זה', 'כבר קיים'], run.log);
+        assert.match(by['600'].action, /מופיע ברשימה גם בסוג לימוד 700/);
+        assert.deepEqual(await sameState(page), { old: 1, now: 0, pressed: false });
+        assert.equal(await page.$eval('#tt-absorb-same-rerun', (b) => b.hidden), true, 'הכפתור היה מסיים את הרישום שהרשימה מבקשת');
+      } finally { await context.close(); }
+    }
+  });
+
+  test('#5 השורה הראשונה של התלמיד נקלטה אך לא אומתה → השנייה לא מסיימת אותה', async () => {
+    const { context, page } = await session(SAME);
+    try {
+      const first = Object.assign(queueTask('00', '700', '012345678'), { status: 'לבדוק ברשימה', detail: '', action: '' });
+      await seedStorage(page, { session: { 'talmud.absorb.queue': { queue: [queueTask('00', '700', '012345678'), queueTask('00', '600', '012345678', { line: 3 })], results: [first], curIdx: 1, continueSameInstitute: true, startedAt: new Date().toISOString() } } });
+      await page.goto(URLS.institute(99900));
+      await waitForRunDone(page);
+      assert.equal((await readResults(page))[1].status, 'נחסם: רשום כבר במוסד זה', await readLog(page));
+      assert.deepEqual(await sameState(page), { old: 1, now: 0, pressed: false });
+    } finally { await context.close(); }
+  });
+
+  test('#5 "המשך" נלחץ ואז נטען דף זר → התיבה אומרת זאת, ו"בטל את השאר" מציג תוצאות עם האזהרה', async () => {
+    const { context, page } = await session();
+    try {
+      await seedStorage(page, { session: { 'talmud.absorb.queue': { queue: [queueTask('00', '600', '012345678'), queueTask('00', '600', '034567890', { line: 3 })], results: [], curIdx: 0, continueSameInstitute: true, pendingConfirm: { idx: 0, identity: '012345678', endedPrevious: true }, startedAt: new Date().toISOString() } } });
+      await page.goto(URLS.messages());
+      await page.waitForSelector('#tt-absorb-stale:not([hidden])', { timeout: 10000 });
+      assert.match(await page.textContent('#tt-absorb-stale'), /ייתכן שהלימודים הקודמים של תלמיד אחד כבר הסתיימו/);
+      await page.click('#tt-absorb-stale-clear');
+      await waitForRunDone(page);
+      const res = await readResults(page);
+      assert.deepEqual(res.map((r) => r.status), ['נעצר', 'נעצר']);
+      assert.match(res[0].action, /ייתכן שהלימודים הקודמים .*כבר הסתיימו/);
+      assert.doesNotMatch(res[1].action, /הלימודים הקודמים/);
+      assert.equal(await page.evaluate(() => sessionStorage.getItem('talmud.absorb.queue')), null);
+    } finally { await context.close(); }
+  });
+
+  test('#5 אחרי "המשך" הופיעה אזהרת "מוסד אחר" כש"אשר המשך" כבר מסומן → ההוראה לא אומרת לסמן אותו', async () => {
+    const text = 'אזהרה תלמיד זה רשום כבר במוסד אחר. האם אתה בטוח?';
+    const { context, page } = await session(Object.assign({ sameTransferLost: ['012345678'], afterSameContinue: { text, buttons: ['continue', 'no'] } }, SAME));
+    try {
+      const run = await runAbsorb(page, `00${T}600${T}012345678`, { startUrl: URLS.institute(99900), approveSame: true });
+      assert.equal(run.results[0].status, 'נחסם: רשום במוסד אחר', run.log);
+      assert.doesNotMatch(run.results[0].action, /סמן "אשר המשך"/);
+    } finally { await context.close(); }
+  });
+
   test('#5 נוסח לא מוכר (או בלי הודעה) אחרי "המשך" → הרשימה קובעת: שורה פעילה = "נקלט"', async () => {
     for (const msg of [{ text: 'התלמיד הועבר לסוג לימוד 600', buttons: ['continue'] }, null]) {
       const { context, page } = await session(Object.assign({ afterSameContinue: msg }, SAME));

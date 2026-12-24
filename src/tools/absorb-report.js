@@ -30,6 +30,15 @@ export const OTHER_INSTITUTE_RE = /רשום כבר במוסד אחר/;
 // #5: קליטה לסוג לימוד אחר באותו מוסד. "המשך" מסיים את הלימודים הקודמים שלו כאן, ולכן זו תבנית נפרדת עם אישור נפרד.
 export const SAME_INSTITUTE_RE = /רשום כבר במוסד זה/;
 
+// איזה אישור מכסה את האזהרה: 'same' | 'other' | null (לא מאשרים). כל אישור מכסה רק את שלו; חלונית עם שתי האזהרות דורשת את שניהם.
+export function absorbPopupApproval(text, { other, same }) {
+  const t = String(text || '');
+  const isOther = OTHER_INSTITUTE_RE.test(t);
+  const isSame = SAME_INSTITUTE_RE.test(t);
+  if ((!isOther && !isSame) || (isOther && !other) || (isSame && !same)) return null;
+  return isSame ? 'same' : 'other';
+}
+
 // סוג התוצאה לצבע ולתגיות: 'ok' (ירוק) | 'verify' (צהוב, לבדוק) | 'stopped' (צהוב, לא רץ) | 'bad' (אדום, דורש טיפול).
 export function absorbResultKind(status) {
   const key = absorbStatusKey(status);
@@ -56,8 +65,8 @@ export function absorbSummarizeKinds(results) {
 // "נחסם" / "שגיאה" עם הודעת האתר: הסטטוס מקבל נוסח קצר; ההודעה המלאה נשארת ב"פירוט".
 export function absorbShortStatus(kind, text) {
   const t = String(text == null ? '' : text).replace(/\s+/g, ' ').trim();
-  if (kind === ABSORB_STATUS.BLOCKED && OTHER_INSTITUTE_RE.test(t)) return `${kind}: רשום במוסד אחר`;
   if (kind === ABSORB_STATUS.BLOCKED && SAME_INSTITUTE_RE.test(t)) return `${kind}: רשום כבר במוסד זה`;
+  if (kind === ABSORB_STATUS.BLOCKED && OTHER_INSTITUTE_RE.test(t)) return `${kind}: רשום במוסד אחר`;
   if (!t) return kind;
   const short = t.length > 48 ? t.slice(0, 46).trim() + '…' : t;
   return `${kind}: ${short}`;
@@ -80,12 +89,14 @@ export function absorbFieldsFromMessage(text) {
 
 // האם תוצאת "נחסם" היא אזהרת "רשום במוסד אחר" (שמסומנת "אשר המשך" פותרת).
 export function absorbIsOtherInstituteBlock(result) {
-  return !!result && absorbStatusKey(result.status) === ABSORB_STATUS.BLOCKED && OTHER_INSTITUTE_RE.test(String(result.detail || result.status || ''));
+  const text = String((result && (result.detail || result.status)) || '');
+  return !!result && absorbStatusKey(result.status) === ABSORB_STATUS.BLOCKED && OTHER_INSTITUTE_RE.test(text) && !SAME_INSTITUTE_RE.test(text);
 }
 
-// #5: "נחסם" על "רשום כבר במוסד זה" (שמסומנת "אשר מעבר סוג לימוד" פותרת).
+// #5: "נחסם" על "רשום כבר במוסד זה" (שמסומנת "אשר מעבר סוג לימוד" פותרת). ‏listedTwice: התלמיד ברשימה בשני סוגי
+// לימוד, ואישור היה מסיים רישום שהרשימה מבקשת: לא מציעים אישור בלחיצה.
 export function absorbIsSameInstituteBlock(result) {
-  return !!result && absorbStatusKey(result.status) === ABSORB_STATUS.BLOCKED && SAME_INSTITUTE_RE.test(String(result.detail || result.status || ''));
+  return !!result && !result.listedTwice && absorbStatusKey(result.status) === ABSORB_STATUS.BLOCKED && SAME_INSTITUTE_RE.test(String(result.detail || result.status || ''));
 }
 
 export const ABSORB_TSV_HEADER = ['סניף', 'סוג לימוד', 'ת.ז./דרכון', 'סטטוס', 'מה לעשות'];

@@ -15,7 +15,7 @@
   },
   "scripts": {
     "build": "node build.mjs",
-    "test": "node --test \"test/*.test.js\"",
+    "test": "node --import ./test/quiet.mjs --test \"test/*.test.js\"",
     "test:e2e": "node --test \"test/e2e/*.e2e.js\"",
     "mock": "node mock/serve.mjs"
   },

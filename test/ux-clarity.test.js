@@ -3,7 +3,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { isValidIsraeliId, isIsraelCountry } from '../src/core/identity.js';
 import { parseAbsorbInput } from '../src/tools/absorb-parse.js';
-import { ABSORB_STATUS, absorbResultKind, absorbSummarizeKinds, absorbShortStatus, absorbIsOtherInstituteBlock, absorbIsSameInstituteBlock, isAbsorbSuccess } from '../src/tools/absorb-report.js';
+import { ABSORB_STATUS, absorbResultKind, absorbSummarizeKinds, absorbShortStatus, absorbIsOtherInstituteBlock, absorbIsSameInstituteBlock, absorbPopupApproval, isAbsorbSuccess } from '../src/tools/absorb-report.js';
 import { absorbAutoIdType, absorbEffectiveIdType, absorbRowsToText, absorbValidateRows, absorbFriendlyError, absorbCanonicalCountry, ABSORB_STEPS } from '../src/tools/absorb-ui.js';
 import { stepClasses, stepsHtml, tagHtml, resultsTableHtml, zoneHtml, fitBoxHtml, bindConfirmClick } from '../src/ui/widgets.js';
 import { panelSide, otherSide, sideButtonLabel, initialTabFor, PANEL_WARNING, PANEL_CSS } from '../src/ui/panel.js';
@@ -95,6 +95,18 @@ test('#5 "רשום כבר במוסד זה": נוסח משלו, ולא מתערב
   assert.deepEqual([absorbIsSameInstituteBlock(result(same)), absorbIsOtherInstituteBlock(result(same))], [true, false]);
   assert.deepEqual([absorbIsSameInstituteBlock(result(other)), absorbIsOtherInstituteBlock(result(other))], [false, true]);
   assert.equal(absorbIsSameInstituteBlock({ status: ABSORB_STATUS.OK, detail: same }), false, 'רק "נחסם"');
+});
+
+test('#5 absorbPopupApproval: כל אישור מכסה רק את האזהרה שלו; חלונית עם שתי האזהרות דורשת את שניהם', () => {
+  const same = 'תלמיד זה רשום כבר במוסד זה'; const other = 'תלמיד זה רשום כבר במוסד אחר'; const both = `${other}. ${same}`;
+  const got = (text) => [[false, false], [true, false], [false, true], [true, true]].map(([o, s]) => absorbPopupApproval(text, { other: o, same: s }));
+  assert.deepEqual(got(other), [null, 'other', null, 'other']);
+  assert.deepEqual(got(same), [null, null, 'same', 'same']);
+  assert.deepEqual(got(both), [null, null, null, 'same']);
+  assert.deepEqual(got('שאלה אחרת'), [null, null, null, null]);
+  const r = { status: absorbShortStatus(ABSORB_STATUS.BLOCKED, both), detail: both };
+  assert.deepEqual([r.status, absorbIsSameInstituteBlock(r), absorbIsOtherInstituteBlock(r)], ['נחסם: רשום כבר במוסד זה', true, false]);
+  assert.equal(absorbIsSameInstituteBlock(Object.assign({ listedTwice: true }, r)), false, 'תלמיד בשני סוגי לימוד ברשימה: הכפתור לא מאשר');
 });
 
 test('absorbAutoIdType: אותיות = דרכון; ספרות + ארץ (לא ישראל) = דרכון; אחרת ת.ז.; הבחירה הידנית גוברת', () => {
