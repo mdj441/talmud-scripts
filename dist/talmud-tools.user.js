@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         תלמוד - כלי אוטומציה
 // @namespace    https://github.com/mdj441/talmud-scripts
-// @version      4.0.3
+// @version      4.0.4
 // @description  קליטה, עזיבה, הודעות ודיווח חודשי לתלמו"ד בסקריפט אחד (v4.0)
 // @author       מרדכי יאקאב
 // @match        https://talmud.edu.gov.il/*
@@ -1023,7 +1023,8 @@ const LOGO_DATA_URI = 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAaQAAAGkCAI
 // מה שמושך את העין: סרגל-השלבים ושורת-המצב (איפה אוחזים), ואזורי "הכנה" / "תוצאות" המופרדים. כל השאר ממושמע.
 
 
-const PANEL_VERSION = '4.0';
+// הגרסה המלאה, זהה ל-package.json (נבדק ב-test/build.test.js): כך רואים בחלונית וביומן איזו גרסה באמת נטענה.
+const PANEL_VERSION = '4.0.4';
 const PANEL_WARNING = 'הכלי לוחץ בשבילך באתר. כל פעולה היא באחריותך: בדוק את התוצאות באתר.';
 const UI_KEY = 'tt.ui';
 const tools = [];
@@ -2265,33 +2266,66 @@ function absorbNormalizeId(raw) {
 
 const ABSORB_ID_CELL_RE = /^[0-9A-Za-z][0-9A-Za-z\s-]{3,}$/;
 
+// #4: עמודת "תאריך עזיבה" ברשימת התלמידים. המיקום נקרא מהכותרת; ABSORB_DEPART_COL הוא ברירת-המחדל (כמו בעזיבה).
+const ABSORB_DEPART_COL = 9;
+function absorbDepartColumn(headerCells) {
+  if (!Array.isArray(headerCells)) return null;
+  const i = headerCells.findIndex((h) => /תאריך\s+עזיבה/.test(String(h == null ? '' : h)));
+  return i === -1 ? null : i;
+}
+
+const absorbDateKey = (dmy) => dmy.split('/').reverse().join('');
+
+// מצב הרישום לפי תא תאריך-העזיבה: ריק → 'active'; תאריך עד היום (כולל) → 'ended'; עתידי, או תוכן שאינו תאריך → 'leaving'.
+function absorbRowState(departDate, asOf) {
+  if (!departDate) return 'active';
+  return dateIsValidDMY(departDate) && absorbDateKey(departDate) <= absorbDateKey(asOf) ? 'ended' : 'leaving';
+}
+
 // טהורה. `rows` = שורות-תאים; עמודה 3 = ת.ז./דרכון. `count` = תווית הספירה כשער:
 // 0 → "לא נמצא" תמיד; 1 → מותר fallback לשורת-נתונים יחידה; 2+ → רק התאמה מדויקת; null → בלי שער.
 // ממצא 10: ה-fallback מותר רק כשהתא מכיל את ספרות המזהה (אחרי נרמול). שורה יחידה עם מזהה *אחר*
 // אינה הצלחה: {found:false, singleOther:<התא>}, והזרימה מדווחת "לאמת ידנית".
 // ממצא ב-3: התווית אומרת 1+ אך אף תא לא זוהה כמזהה (למשל עמודה 3 אינה עמודת המזהה): הרשימה לא
 // קריאה, {found:false, unreadable:true}, והזרימה לא לוחצת "קליטה" על תלמיד שאולי כבר ברשימה.
-function analyzeGrid(rows, identity, count) {
+//
+// #4: שורה של התלמיד עם תאריך עזיבה אינה "קיים" (הרישום הישן נשאר ברשימה גם אחרי העזיבה). שורה פעילה גוברת
+// תמיד. בלי שורה פעילה: {found:false, leaving:true, departDate} כשהעזיבה עתידית (עדיין רשום, המשתמש מחליט),
+// או {found:false, ended:true, departDate} כשכל הרישומים הסתיימו (אפשר לקלוט; אינו אימות אחרי קליטה).
+// opts: departCol = מיקום העמודה (מהכותרת), asOf = "היום" DD/MM/YYYY.
+function analyzeGrid(rows, identity, count, opts) {
   const none = { found: false, matchType: null };
   if (count === 0) return none;
   if (!Array.isArray(rows)) return none;
   const target = absorbNormalizeId(identity);
   if (!target) return none;
+  const departCol = opts && opts.departCol != null ? opts.departCol : ABSORB_DEPART_COL;
+  const asOf = (opts && opts.asOf) || dateTodayDMY();
   let dataRows = 0;
-  let exact = false;
   let lastCell = '';
+  let lastDepart = '';
+  const matches = []; // תאריכי-העזיבה של השורות שהמזהה שלהן תואם בדיוק
   for (const row of rows) {
     if (!Array.isArray(row) || row.length < 4) continue;
     const cell = String(row[3] == null ? '' : row[3]).trim();
     if (!ABSORB_ID_CELL_RE.test(cell)) continue;
     dataRows++;
     lastCell = cell;
-    if (absorbNormalizeId(cell) === target) exact = true;
+    lastDepart = String(row[departCol] == null ? '' : row[departCol]).trim();
+    if (absorbNormalizeId(cell) === target) matches.push(lastDepart);
   }
-  if (exact) return { found: true, matchType: 'exact' };
+  const verdict = (departDates, matchType) => {
+    const inState = (state) => departDates.filter((d) => absorbRowState(d, asOf) === state);
+    if (inState('active').length) return { found: true, matchType };
+    const leaving = inState('leaving');
+    if (leaving.length) return { found: false, matchType: null, leaving: true, departDate: leaving[0] };
+    const latest = departDates.reduce((a, b) => (absorbDateKey(b) > absorbDateKey(a) ? b : a));
+    return { found: false, matchType: null, ended: true, departDate: latest };
+  };
+  if (matches.length) return verdict(matches, 'exact');
   if (dataRows === 0 && typeof count === 'number' && count >= 1) return { found: false, matchType: null, unreadable: true };
   if (dataRows === 1 && (count == null || count === 1)) {
-    if (absorbNormalizeId(lastCell).includes(target)) return { found: true, matchType: 'single-row-fallback' };
+    if (absorbNormalizeId(lastCell).includes(target)) return verdict([lastDepart], 'single-row-fallback');
     return { found: false, matchType: null, singleOther: lastCell };
   }
   return none;
@@ -3042,6 +3076,14 @@ function readAbsorbGridRows() {
   );
 }
 
+// #4: מיקום עמודת "תאריך עזיבה" לפי שורת-הכותרת (null = אין כותרת כזו, ואז ברירת-המחדל של analyzeGrid).
+function readAbsorbDepartCol() {
+  const grid = $el(ABSORB_IDS.grid);
+  if (!grid || typeof grid.querySelectorAll !== 'function' || isStale(grid)) return null;
+  const headerRow = Array.from(grid.querySelectorAll('tr')).find((tr) => tr.querySelectorAll('th').length > 0);
+  return headerRow ? absorbDepartColumn(Array.from(headerRow.querySelectorAll('th,td')).map((c) => c.textContent || '')) : null;
+}
+
 function readCountText() {
   const el = $el(ABSORB_IDS.countLabel);
   return el ? (el.textContent || '').trim() : '';
@@ -3201,6 +3243,16 @@ function verifyListAction(code, branch) {
 }
 function searchListAction(code, branch) {
   return verifyListAction(code, branch);
+}
+// #4: לתלמיד יש ברשימה שורה ישנה עם תאריך עזיבה, ולכן "חפש את המספר" לא מספיק: מה שקובע הוא שורה בלי תאריך עזיבה.
+function activeRowAction(code, branch) {
+  return `פתח את רשימת התלמידים של סוג ${code} בסניף ${branch} וחפש לפי המספר שורה בלי תאריך עזיבה. אם אינו שם, קלוט ידנית`;
+}
+function analyzeCurrentGrid(identity, search) {
+  const rows = readAbsorbGridRows();
+  const departCol = readAbsorbDepartCol();
+  if (rows.length && departCol == null) log('[חיפוש] הכותרת "תאריך עזיבה" לא נמצאה ברשימה: קוראים לפי המיקום הרגיל');
+  return analyzeGrid(rows, identity, absorbCountGate(search), { departCol });
 }
 // "נחסם" עם הודעת האתר: לאזהרת "רשום במוסד אחר" יש פתרון בלחיצה (אשר המשך); לכל חלונית אחרת, הוראה כללית.
 function blockedResult(mk, text, generalAction) {
@@ -3465,7 +3517,7 @@ async function verifyAfterNewStudent(task, identity, mk, gen) {
     if (input && btn) {
       const search = await absorbSearch(input, btn, identity, gen);
       if (search.executed) {
-        const grid = analyzeGrid(readAbsorbGridRows(), identity, absorbCountGate(search));
+        const grid = analyzeCurrentGrid(identity, search);
         if (grid.found) {
           S.justSaved = null;
           return mk(ABSORB_STATUS.OK_NEW, note, '');
@@ -3537,7 +3589,7 @@ async function processStudent(task, gen) {
   const savedNote = justSaved ? pendingSaveNote() : '';
   // ממצא ב-9: "אישור" שנלחץ לשורה הזו והביא טעינה מלאה של אותו דף: "נמצא ברשימה" = נקלט, לא "כבר קיים".
   const justConfirmed = !!(S.pendingConfirm && S.pendingConfirm.idx === myIdx && absorbNormalizeId(S.pendingConfirm.identity) === absorbNormalizeId(identity));
-  const preGrid = analyzeGrid(readAbsorbGridRows(), identity, absorbCountGate(pre));
+  const preGrid = analyzeCurrentGrid(identity, pre);
   if (preGrid.found) {
     const via = preGrid.matchType === 'single-row-fallback' ? 'התאמה לפי שורה יחידה ברשימה' : '';
     if (justSaved) { S.justSaved = null; log('[תלמיד חדש] נמצא ברשימה אחרי השמירה → נקלט'); return mk(ABSORB_STATUS.OK_NEW, [savedNote, via].filter(Boolean).join(' | '), ''); }
@@ -3557,11 +3609,19 @@ async function processStudent(task, gen) {
     log(`[קליטה] ברשימה שורה אחת עם מזהה אחר (${maskId(preGrid.singleOther)}): לאמת ידנית`);
     return mk(ABSORB_STATUS.VERIFY, [savedNote, `ברשימה שורה אחת עם מזהה אחר: ${preGrid.singleOther}`].filter(Boolean).join(' | '), searchListAction(code, branch));
   }
+  if (preGrid.leaving) {
+    // #4: הרישום הקיים מסתיים בתאריך עתידי: עדיין רשום, אבל לא יישאר. לא הצלחה, ולא קולטים בלי החלטה של המשתמש.
+    S.justSaved = null;
+    log(`[קליטה] רשום עם תאריך עזיבה שעוד לא הגיע (${preGrid.departDate}): לבדוק ידנית`);
+    return mk(ABSORB_STATUS.VERIFY, [savedNote, `רשום בסוג הלימוד עם תאריך עזיבה ${preGrid.departDate}, שעוד לא הגיע`].filter(Boolean).join(' | '),
+      'התלמיד עדיין רשום, והרישום יסתיים בתאריך הזה. אם הוא ממשיך ללמוד, טפל בעזיבה באתר, או הרץ את הקליטה שוב אחרי התאריך');
+  }
   if (justSaved) {
     // נשמר בדף תלמיד-חדש אך לא ברשימה: לא קולטים שוב, מדווחים לבדיקה ידנית.
     S.justSaved = null;
     return mk(ABSORB_STATUS.SAVED_UNVERIFIED, [savedNote, 'התלמיד נשמר בדף תלמיד-חדש אך לא נמצא ברשימת התלמידים'].filter(Boolean).join(' | '), verifyListAction(code, branch));
   }
+  if (preGrid.ended) log(`[קליטה] ברשימה רק רישום קודם שהסתיים ב-${preGrid.departDate}: ממשיכים לקליטה`);
   checkStop('after-precheck', gen);
 
   // ── שלב 3: "קליטה" ──
@@ -3664,7 +3724,7 @@ async function processStudent(task, gen) {
     if (!verifyInput || !verifyBtn) return mk(ABSORB_STATUS.SAVED_UNVERIFIED, popupDetail || 'שדות החיפוש נעלמו אחרי הקליטה', verifyListAction(code, branch));
     const verify = await absorbSearch(verifyInput, verifyBtn, identity, gen);
     if (!verify.executed) return mk(ABSORB_STATUS.SAVED_UNVERIFIED, absorbSearchFailReason(verify), ABSORB_SEARCH_FAILED_ACTION);
-    const found = analyzeGrid(readAbsorbGridRows(), identity, absorbCountGate(verify));
+    const found = analyzeCurrentGrid(identity, verify);
     if (found.found) { log('◀ נקלט'); return mk(ABSORB_STATUS.OK, popupDetail || (found.matchType === 'single-row-fallback' ? 'התאמה לפי שורה יחידה ברשימה' : ''), ''); }
     if (found.unreadable) {
       log(`◀ הרשימה מדווחת ${verify.count} תוצאות אך לא נקראו מזהים: לאמת ידנית`);
@@ -3673,6 +3733,12 @@ async function processStudent(task, gen) {
     if (found.singleOther) {
       log(`◀ ברשימה שורה אחת עם מזהה אחר (${maskId(found.singleOther)}): לאמת ידנית`);
       return mk(ABSORB_STATUS.VERIFY, [popupDetail, `ברשימה שורה אחת עם מזהה אחר: ${found.singleOther}`].filter(Boolean).join(' | '), searchListAction(code, branch));
+    }
+    if (found.ended || found.leaving) {
+      // #4: השורה הישנה הייתה ברשימה גם לפני הקליטה, ולכן אינה ראיה.
+      log(`◀ לא אומת: ברשימה רק רישום קודם עם תאריך עזיבה ${found.departDate}`);
+      const old = found.ended ? `ברשימה רק רישום קודם שהסתיים ב-${found.departDate}` : `ברשימה רק רישום עם תאריך עזיבה ${found.departDate}`;
+      return mk(ABSORB_STATUS.UNVERIFIED, [popupDetail, old].filter(Boolean).join(' | '), activeRowAction(code, branch));
     }
     log('◀ לא אומת ברשימה');
     return mk(ABSORB_STATUS.UNVERIFIED, popupDetail || 'לא נמצא ברשימה אחרי הקליטה', searchListAction(code, branch));
@@ -5205,6 +5271,8 @@ const DEPART_CSV_HEADER = ['סניף', 'ת.ז.', 'סטטוס', 'פירוט', 'מ
 const DEPART_ACTIONS = {
   notFound: 'בדוק שהת.ז. והסניף נכונים. אם התלמיד רשום בסניף אחר, הרץ אותו עם הסניף הנכון',
   blocked: 'פתח את דף המוסד, לשונית "תלמידים למוסד", חפש את התלמיד ולחץ "עזיבה" ידנית. קרא את ההודעה של האתר והחלט',
+  stillActive: 'אם הוא נשאר בסוג הלימוד השני, אין מה לעשות. אם הוא עוזב גם אותו, הזן אותו שוב ברשימה חדשה והתחל',
+  checkTypes: 'התלמיד היה רשום ביותר מסוג לימוד אחד. בדוק בלשונית "תלמידים למוסד" איזה רישום הסתיים, והזן אותו שוב רק אם נשאר רישום שצריך לסיים',
   unverified: 'חפש את התלמיד בלשונית "תלמידים למוסד" ובדוק את עמודת "תאריך עזיבה". אם היא ריקה, בצע את העזיבה ידנית',
   error: 'בצע את העזיבה ידנית באתר. אם זה חוזר, העתק את היומן (מזהים ממוסכים) ושלח',
   stopped: 'הרץ שוב את השורות שנותרו',
@@ -5226,6 +5294,13 @@ function departStatusKey(status) {
 function isDepartSuccess(status) {
   const k = departStatusKey(status);
   return k === DEPART_STATUS.OK || k === DEPART_STATUS.ALREADY;
+}
+
+// מי נכנס ל"תקן והרץ שוב". הרצה חוזרת מבצעת עזיבה, ולכן מי שרישום אחד שלו הסתיים ואולי נשאר רשום בסוג לימוד נוסף
+// לא נכנס לבד: ההרצה הייתה מסיימת גם את הרישום השני. המשתמש מזין אותו שוב רק אם התכוון לכך.
+function departCanRerun(r) {
+  if (!r || isDepartSuccess(r.status)) return false;
+  return r.action !== DEPART_ACTIONS.stillActive && r.action !== DEPART_ACTIONS.checkTypes;
 }
 
 // ─── קלט: טורים "סניף" "ת.ז." (טאבים / פסיקים / רווחים; שורת כותרת אופציונלית; # מדולג) ─
@@ -5316,6 +5391,28 @@ function departParseCount(text) {
 
 const departNormId = (s) => String(s == null ? '' : s).trim().replace(/^0+/, '').toUpperCase();
 
+const departDateKey = (dmy) => dmy.split('/').reverse().join('');
+
+// מיקומי השורות הפעילות (בלי תאריך עזיבה) של המזהה עצמו. מי שעזב וחזר מופיע גם בשורה ישנה עם תאריך.
+function departActiveRowIndexes(rows, identity) {
+  const target = departNormId(identity);
+  if (!Array.isArray(rows) || !target) return [];
+  return rows.map((row, i) => (Array.isArray(row) && row.length >= 10 && departNormId(row[3]) === target
+    && !String(row[9] == null ? '' : row[9]).trim() ? i : -1)).filter((i) => i !== -1);
+}
+
+// אחרי עזיבה שלא אומתה: האם זה תלמיד שהיה פעיל בכמה סוגי לימוד? rows = הרשימה אחרי העזיבה, null = האימות לא רץ.
+// מחזיר {detail, action}, או null כשהרצה חוזרת בטוחה (רישום יחיד, או שהעזיבה לא נרשמה כלל).
+function departLeftover(rows, identity, activeBefore) {
+  if (activeBefore < 2) return null;
+  const left = rows ? departActiveRowIndexes(rows, identity) : [];
+  if (!left.length) return { detail: '', action: DEPART_ACTIONS.checkTypes }; // לא נקראה שורה פעילה: לא ידוע מה הסתיים
+  if (left.length >= activeBefore) return null;
+  const types = left.map((i) => rows[i][7]).filter(Boolean).join(', ');
+  return { detail: `רישום אחד הסתיים, אבל התלמיד עדיין רשום בסוג לימוד ${types || 'נוסף'}`, action: DEPART_ACTIONS.stillActive };
+}
+
+// departed = אין למזהה אף שורה פעילה; departDate = תאריך העזיבה המאוחר.
 function analyzeDepartGrid(rows, identity, count) {
   const none = { found: false, departed: false, departDate: '', matchType: null };
   if (count === 0) return none;
@@ -5324,6 +5421,7 @@ function analyzeDepartGrid(rows, identity, count) {
   if (!target) return none;
   let firstDataRow = null;
   let dataRows = 0;
+  const matches = []; // תאריכי-העזיבה של כל השורות של המזהה
   for (const row of rows) {
     if (!Array.isArray(row) || row.length < 10) continue;
     const rowId = String(row[3] == null ? '' : row[3]).trim();
@@ -5331,7 +5429,12 @@ function analyzeDepartGrid(rows, identity, count) {
     dataRows++;
     const departDate = String(row[9] == null ? '' : row[9]).trim();
     if (!firstDataRow) firstDataRow = { rowId, departDate };
-    if (departNormId(rowId) === target) return { found: true, departed: !!departDate, departDate, matchType: 'exact' };
+    if (departNormId(rowId) === target) matches.push(departDate);
+  }
+  if (matches.length) {
+    const departed = matches.every(Boolean);
+    const departDate = departed ? matches.reduce((a, b) => (departDateKey(b) > departDateKey(a) ? b : a)) : '';
+    return { found: true, departed, departDate, matchType: 'exact' };
   }
   // count=1 ובלי התאמה (למשל ריפוד שונה) → השורה היחידה, כמו בישן
   if (firstDataRow && (count === 1 || (count == null && dataRows === 1))) {
@@ -5624,17 +5727,19 @@ function departSearchFailReason(res) {
   return res.reason || 'החיפוש לא הופעל';
 }
 
-// שלב 4 (ישן selectFirstActiveRow 221-272): שורת-הנתונים הראשונה → selectedRowStudents(N)
+// שלב 4 (ישן selectFirstActiveRow 221-272): השורה הפעילה הראשונה של המזהה (ובהתאמה לפי שורה יחידה: שורת-הנתונים
+// הראשונה) → selectedRowStudents(N)
 // (הפונקציה של האתר, בלי eval) → תיבת-הסימון (postback שמאפשר את "עזיבה" בצד השרת) →
 // המתנה שהכפתור יתאפשר, עם גיבוי של קריאה ישירה. אם עדיין מנוטרל: ממשיכים בכל זאת (כמו בישן).
-async function departSelectFirstActiveRow() {
+async function departSelectFirstActiveRow(identity) {
   const grid = $el(DEPART_IDS.grid);
   if (!grid) return { ok: false, reason: 'הגריד לא נמצא' };
-  let dataRow = null;
-  for (const tr of Array.from(grid.querySelectorAll('tr'))) {
+  const trs = Array.from(grid.querySelectorAll('tr'));
+  const active = departActiveRowIndexes(departReadGridRows(), identity);
+  const dataRow = active.length ? trs[active[0]] : trs.find((tr) => {
     const cells = tr.querySelectorAll('td');
-    if (cells.length >= 10 && ((cells[3].textContent || '').trim())) { dataRow = tr; break; }
-  }
+    return cells.length >= 10 && !!(cells[3].textContent || '').trim();
+  });
   if (!dataRow) return { ok: false, reason: 'לא נמצאה שורת-נתונים בגריד' };
 
   const trOnclick = dataRow.getAttribute('onclick') || '';
@@ -5734,13 +5839,21 @@ async function departProcessStudent(task, gen) {
   const analysis = analyzeDepartGrid(departReadGridRows(), identity, search.count);
   log(`[גריד] found=${analysis.found} departed=${analysis.departed} date="${analysis.departDate}"${analysis.matchType === 'single-row-fallback' ? ' (שורה יחידה)' : ''}`);
   if (!analysis.found) return mk(DEPART_STATUS.NOT_FOUND, search.countText, DEPART_ACTIONS.notFound);
+  const activeBefore = departActiveRowIndexes(departReadGridRows(), identity).length;
   if (analysis.departed) return mk(`${DEPART_STATUS.ALREADY} (${analysis.departDate})`, '', '');
+  // הדף נטען מחדש אחרי "אישור" ולפני שהתוצאה נרשמה, ומאז ירד מספר הרישומים הפעילים: העזיבה הזו כבר בוצעה, ומה שנשאר
+  // פעיל הוא רישום אחר. לא מסיימים גם אותו.
+  if (task.activeAtConfirm > activeBefore) {
+    const done = departLeftover(departReadGridRows(), identity, task.activeAtConfirm);
+    log(`◀ העזיבה בוצעה לפני טעינת הדף: ${done.detail}`);
+    return mk(DEPART_STATUS.UNVERIFIED, done.detail, done.action);
+  }
 
   // נקודת-עצירה לפני החלק ההרסני (כמו בישן)
   departCheckStop('before-depart', gen);
 
   // שלב 4: בחירת השורה
-  const sel = await departSelectFirstActiveRow();
+  const sel = await departSelectFirstActiveRow(identity);
   if (!sel.ok) return mk(DEPART_STATUS.ERROR, sel.reason, DEPART_ACTIONS.error);
 
   // שלב 5: "עזיבה" (postback דרך ה-href, בלי eval)
@@ -5786,6 +5899,8 @@ async function departProcessStudent(task, gen) {
     const confirmEl = $el(DEPART_IDS.confirmBtn);
     if (!confirmEl) return mk(DEPART_STATUS.ERROR, 'כפתור "אישור" במודאל לא נמצא', DEPART_ACTIONS.error);
     departCheckStop('before-confirm', gen);
+    task.activeAtConfirm = activeBefore; // שורד טעינת-דף (המשימה שמורה בתור)
+    departSaveState();
     const cres = await departFireElement(confirmEl, { startTimeoutMs: 3000, totalTimeoutMs: DEPART_POSTBACK_BUDGET_MS });
     if (cres && cres.validationFailed) return mk(DEPART_STATUS.ERROR, 'ולידציה בחלון העזיבה נכשלה (תאריך או סיבה)', 'בדוק את תאריך העזיבה (DD/MM/YYYY) ואת הסיבה והרץ שוב');
     await sleep(300);
@@ -5837,6 +5952,14 @@ async function departProcessStudent(task, gen) {
     const v = verify.executed ? analyzeDepartGrid(departReadGridRows(), identity, verify.count) : { found: false, departed: false, departDate: '' };
     log(`[אימות] departed=${v.departed} date="${v.departDate}"`);
     if (v.departed) { log('◀ הצליח'); return mk(DEPART_STATUS.OK, softConfirm ? `אושר "המשך": ${softConfirm}` : '', ''); }
+    // לפני "נחסם": כשרישום אחד כבר הסתיים, הודעה לא מוכרת של האתר לא הופכת את התלמיד למועמד להרצה חוזרת.
+    // רשום בכמה סוגי לימוד: הרישום שנבחר הסתיים, אבל נשאר רישום פעיל אחר. לא "הצליח", כי התלמיד עדיין רשום.
+    const left = departLeftover(verify.executed ? departReadGridRows() : null, identity, activeBefore);
+    if (left) {
+      const detail = [left.detail || (verify.executed ? 'הרשימה אחרי העזיבה לא נקראה' : departSearchFailReason(verify)), saveBlocked].filter(Boolean).join(' | ');
+      log(`◀ היה רשום בכמה סוגי לימוד: ${detail}`);
+      return mk(DEPART_STATUS.UNVERIFIED, detail, left.action);
+    }
     if (saveBlocked) return mk(`${DEPART_STATUS.BLOCKED}: ${saveBlocked}`, saveBlocked, DEPART_ACTIONS.blocked);
     return mk(DEPART_STATUS.UNVERIFIED, verify.executed ? (softConfirm || '') : departSearchFailReason(verify), DEPART_ACTIONS.unverified);
   } finally {
@@ -6309,10 +6432,11 @@ function departRenderResults() {
   const cols = DEPART_COLUMNS.map((c) => Object.assign({}, c, { label: c.label + (departResSort && departResSort.key === c.key ? (departResSort.dir === 'desc' ? ' ▼' : ' ▲') : '') }));
   setHtml(`${DEPART_P}-results`, resultsTableHtml({ columns: cols, rows: list, classify: departClassify, actionKey: 'action', sortable: true, emptyText: departResults.length ? 'אין תוצאות בסינון הזה' : '' }));
   show(`${DEPART_P}-results`, departResults.length > 0);
-  const attention = list.filter((r) => !isDepartSuccess(r.status)).length;
+  const attention = list.filter(departCanRerun).length;
+  const kept = list.filter((r) => !isDepartSuccess(r.status)).length - attention; // רשומים בסוג לימוד נוסף: לא להרצה חוזרת
   setDisabled(`${DEPART_P}-fix`, attention === 0);
   setText(`${DEPART_P}-fix`, attention ? `תקן והרץ שוב: ${departPlural(attention, 'תלמיד אחד', 'N תלמידים')}${departResFilter !== 'all' ? ' (המוצגים)' : ''}` : 'תקן והרץ שוב');
-  const fx = $el(`${DEPART_P}-fix`); if (fx) fx.title = attention ? 'פותח טבלה רק עם מי שדורש טיפול' : (departResults.length ? 'אין בין המוצגים מי שדורש טיפול' : '');
+  const fx = $el(`${DEPART_P}-fix`); if (fx) fx.title = attention ? 'פותח טבלה רק עם מי שדורש טיפול' : (kept ? 'מי שהיה רשום בכמה סוגי לימוד לא נכנס לכאן: ראה "מה לעשות"' : (departResults.length ? 'אין בין המוצגים מי שדורש טיפול' : ''));
   for (const id of ['tsv', 'csv']) setDisabled(`${DEPART_P}-${id}`, departResults.length === 0);
 }
 
@@ -6452,7 +6576,7 @@ function departKey(branch, identity) { const id = String(identity || '').replace
 
 // זרימת-התיקון: טבלה רק עם מי שדורש טיפול מבין המוצגים, "מה קרה / מה לעשות" מתחת לכל שורה
 function departFixAndRerun() {
-  const attention = departDisplayed().filter((r) => !isDepartSuccess(r.status));
+  const attention = departDisplayed().filter(departCanRerun);
   if (!attention.length) return;
   const byKey = new Map(attention.map((r) => [departKey(r.branch, r.identity), r]));
   departGrid.setRows(attention.map((r) => departRowFrom({ branch: r.branch, identifier: r.identity })));

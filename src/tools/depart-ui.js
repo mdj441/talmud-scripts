@@ -9,7 +9,7 @@ import { downloadCsv, copyTextToClipboard } from '../core/csv.js';
 import { readBranchesFromTree } from '../core/navigate.js';
 import {
   DEPART_REASONS, DEPART_DEFAULT_REASON, DEPART_STATUS, parseDepartInput, buildDepartTsv, buildDepartCsvRows,
-  isDepartSuccess, departStatusKey, departIsValidDate,
+  isDepartSuccess, departCanRerun, departStatusKey, departIsValidDate,
   departSetHooks, departStartRun, departResumeIfPending, departStop, departHasSavedQueue, departIsRunning,
   departGetResults, departSavedQueueInfo, departDiscardSavedQueue,
 } from './depart.js';
@@ -209,10 +209,11 @@ function departRenderResults() {
   const cols = DEPART_COLUMNS.map((c) => Object.assign({}, c, { label: c.label + (departResSort && departResSort.key === c.key ? (departResSort.dir === 'desc' ? ' ▼' : ' ▲') : '') }));
   setHtml(`${DEPART_P}-results`, resultsTableHtml({ columns: cols, rows: list, classify: departClassify, actionKey: 'action', sortable: true, emptyText: departResults.length ? 'אין תוצאות בסינון הזה' : '' }));
   show(`${DEPART_P}-results`, departResults.length > 0);
-  const attention = list.filter((r) => !isDepartSuccess(r.status)).length;
+  const attention = list.filter(departCanRerun).length;
+  const kept = list.filter((r) => !isDepartSuccess(r.status)).length - attention; // רשומים בסוג לימוד נוסף: לא להרצה חוזרת
   setDisabled(`${DEPART_P}-fix`, attention === 0);
   setText(`${DEPART_P}-fix`, attention ? `תקן והרץ שוב: ${departPlural(attention, 'תלמיד אחד', 'N תלמידים')}${departResFilter !== 'all' ? ' (המוצגים)' : ''}` : 'תקן והרץ שוב');
-  const fx = $el(`${DEPART_P}-fix`); if (fx) fx.title = attention ? 'פותח טבלה רק עם מי שדורש טיפול' : (departResults.length ? 'אין בין המוצגים מי שדורש טיפול' : '');
+  const fx = $el(`${DEPART_P}-fix`); if (fx) fx.title = attention ? 'פותח טבלה רק עם מי שדורש טיפול' : (kept ? 'מי שהיה רשום בכמה סוגי לימוד לא נכנס לכאן: ראה "מה לעשות"' : (departResults.length ? 'אין בין המוצגים מי שדורש טיפול' : ''));
   for (const id of ['tsv', 'csv']) setDisabled(`${DEPART_P}-${id}`, departResults.length === 0);
 }
 
@@ -352,7 +353,7 @@ function departKey(branch, identity) { const id = String(identity || '').replace
 
 // זרימת-התיקון: טבלה רק עם מי שדורש טיפול מבין המוצגים, "מה קרה / מה לעשות" מתחת לכל שורה
 function departFixAndRerun() {
-  const attention = departDisplayed().filter((r) => !isDepartSuccess(r.status));
+  const attention = departDisplayed().filter(departCanRerun);
   if (!attention.length) return;
   const byKey = new Map(attention.map((r) => [departKey(r.branch, r.identity), r]));
   departGrid.setRows(attention.map((r) => departRowFrom({ branch: r.branch, identifier: r.identity })));

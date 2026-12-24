@@ -2,8 +2,9 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {
+  DEPART_ACTIONS, departCanRerun, departLeftover,
   DEPART_STATUS, DEPART_IDS, DEPART_REASONS, DEPART_TSV_HEADER, DEPART_CSV_HEADER,
-  parseDepartInput, departNormalizeIdentity, analyzeDepartGrid, departParseCount, departSelectRowIndex,
+  parseDepartInput, departNormalizeIdentity, analyzeDepartGrid, departActiveRowIndexes, departParseCount, departSelectRowIndex,
   departParsePostback, departStatusKey, isDepartSuccess, makeDepartResult, buildDepartTsv, buildDepartCsvRows,
   buildDepartReport, summarizeDepartResults, departIsValidDate, departQueueIsStale, departTodayDMY,
   departHasSavedQueue, departIsRunning, departGetResults,
@@ -123,6 +124,47 @@ test('analyzeDepartGrid: count=1 ובלי התאמה → השורה היחידה
 test('analyzeDepartGrid: בלי תווית ספירה (null) ושתי שורות → רק התאמה מדויקת', () => {
   assert.equal(analyzeDepartGrid(GRID, '099999999', null).found, false);
   assert.equal(analyzeDepartGrid(GRID, '023456789', null).departed, true);
+});
+
+// מי שעזב, חזר ועוזב שוב: ברשימה שורה ישנה עם תאריך ולידה שורה פעילה. השורה הפעילה קובעת, בכל סדר.
+test('analyzeDepartGrid: שורה ישנה שהסתיימה ליד שורה פעילה → לא "עזב", בשני הסדרים', () => {
+  const ended = ROW('012345678', '15/06/2026');
+  const active = ROW('012345678', '');
+  for (const rows of [[ended, active], [active, ended]]) {
+    assert.deepEqual(analyzeDepartGrid(rows, '012345678', 2), { found: true, departed: false, departDate: '', matchType: 'exact' });
+  }
+});
+
+test('analyzeDepartGrid: כל השורות הסתיימו → "עזב", עם התאריך המאוחר', () => {
+  const rows = [ROW('012345678', '20/12/2026'), ROW('012345678', '15/06/2026'), ROW('012345678', '31/01/2025')];
+  assert.deepEqual(analyzeDepartGrid(rows, '012345678', 3), { found: true, departed: true, departDate: '20/12/2026', matchType: 'exact' });
+});
+
+test('departActiveRowIndexes: רק שורות פעילות של המזהה עצמו, לפי מיקומן ברשימה', () => {
+  const rows = [[], ROW('023456789', ''), ROW('012345678', '15/06/2026'), ROW('12345678', ''), ROW('012345678', '')];
+  assert.deepEqual(departActiveRowIndexes(rows, '012345678'), [3, 4]);
+  assert.deepEqual(departActiveRowIndexes(rows, '099999999'), []);
+  assert.deepEqual(departActiveRowIndexes(null, '012345678'), []);
+});
+
+// "תקן והרץ שוב" מריץ עזיבה. מי שרישום אחד שלו הסתיים ונשאר רשום בסוג נוסף לא נכנס לשם לבד: זה היה מסיים גם את השני.
+test('departLeftover / departCanRerun: נשאר רשום בסוג נוסף, או לא ידוע איזה רישום הסתיים → לא להרצה חוזרת', () => {
+  const ended = ROW('012345678', '20/12/2026');
+  const active = ROW('012345678', '');
+  const left = departLeftover([ended, active], '012345678', 2);
+  assert.match(left.detail, /עדיין רשום בסוג לימוד/);
+  assert.equal(left.action, DEPART_ACTIONS.stillActive);
+  const unknown = departLeftover(null, '012345678', 2); // האימות לא רץ
+  assert.equal(unknown.action, DEPART_ACTIONS.checkTypes);
+  assert.equal(departLeftover([], '012345678', 2).action, DEPART_ACTIONS.checkTypes); // הרשימה חזרה ריקה
+  for (const x of [left, unknown]) assert.equal(departCanRerun({ status: DEPART_STATUS.UNVERIFIED, action: x.action }), false);
+  // העזיבה לא נרשמה בכלל, או רישום יחיד: הרצה חוזרת בטוחה ונכונה
+  assert.equal(departLeftover([active, active], '012345678', 2), null);
+  assert.equal(departLeftover([active], '012345678', 1), null);
+  assert.equal(departLeftover(null, '012345678', 1), null);
+  assert.equal(departCanRerun({ status: DEPART_STATUS.UNVERIFIED, action: DEPART_ACTIONS.unverified }), true);
+  assert.equal(departCanRerun({ status: DEPART_STATUS.NOT_FOUND, action: DEPART_ACTIONS.notFound }), true);
+  assert.equal(departCanRerun({ status: DEPART_STATUS.OK, action: '' }), false);
 });
 
 test('analyzeDepartGrid: שורת כותרת / שורות קצרות / גריד ריק נדחות', () => {

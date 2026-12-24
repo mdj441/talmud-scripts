@@ -49,7 +49,7 @@
     let html = `<table class="grid" id="${BASE}_gvIStudents"><tr><th></th><th>סדר קליטה</th><th>סוג מזהה</th>${extraTh}<th>ת.ז. / דרכון</th><th>שם</th><th>שם משפחה</th><th>תאריך לידה</th><th>סוג לימוד</th><th>תאריך קליטה</th><th>תאריך עזיבה</th><th>מצב אישור מעבר בין מ...</th></tr>`;
     students.forEach((s, i) => {
       const extraTd = shifted ? `<td>${C.esc(inst ? inst.branch : '')}</td>` : '';
-      html += `<tr><td><input type="checkbox"></td><td>${i + 1}</td><td>${s.idType === '2' ? 'דרכון' : 'תעודת זהות'}</td>${extraTd}<td>${C.esc(s.id)}</td><td>${C.esc(s.first)}</td><td>${C.esc(s.last)}</td><td>${C.esc(s.birth || '')}</td><td>${C.esc(st.code)}</td><td>${C.esc(s.accepted || today)}</td><td></td><td></td></tr>`;
+      html += `<tr><td><input type="checkbox"></td><td>${i + 1}</td><td>${s.idType === '2' ? 'דרכון' : 'תעודת זהות'}</td>${extraTd}<td>${C.esc(s.id)}</td><td>${C.esc(s.first)}</td><td>${C.esc(s.last)}</td><td>${C.esc(s.birth || '')}</td><td>${C.esc(st.code)}</td><td>${C.esc(s.accepted || today)}</td><td>${C.esc(s.left || '')}</td><td></td></tr>`;
     });
     return html + '</table>';
   }
@@ -216,7 +216,8 @@
           db.pendingTransfer = { id, idType, stId: String(stId), birth, country, accepted };
           return { kind: 'async', apply: () => { closeModal(); C.showMessage(db.blocked[id], ['continue', 'no']); D.log(db, `confirm ${id} → blocked/confirm`); } };
         }
-        if (D.findEnrolled(db, stId, id).length) {
+        // רישום שהסתיים (תאריך עזיבה עד היום) לא חוסם קליטה חוזרת לאותו סוג לימוד: נוספת שורה פעילה חדשה ליד הישנה
+        if (D.findEnrolled(db, stId, id).some((s) => !D.hasLeft(s))) {
           return { kind: 'async', apply: () => { closeModal(); C.showMessage('התלמיד כבר קיים בסוג לימוד זה', ['ok']); D.log(db, `confirm ${id} → already enrolled`); } };
         }
         // "מוכר למערכת" = ברשימת המוכרים, או רשום בסוג-לימוד כלשהו (המערכת כבר מכירה אותו)
@@ -229,7 +230,9 @@
         }
         if (known) {
           return { kind: 'async', apply: () => {
-            D.enroll(db, stId, { id, idType, first: known.first, last: known.last, birth: known.birth || birth, accepted, country: idType === '2' ? country : undefined });
+            // confirmLost: האתר מודיע "הצלחה" אך שורה חדשה לא נוספת (לבדיקת האימות)
+            if ((db.confirmLost || []).includes(id)) D.log(db, `confirm ${id} → lost`);
+            else D.enroll(db, stId, { id, idType, first: known.first, last: known.last, birth: known.birth || birth, accepted, country: idType === '2' ? country : undefined });
             closeModal();
             D.log(db, `confirm ${id} → enrolled to ${stId}`);
             // כמו באתר: הודעת-הצלחה עם כפתור "המשך" גלוי

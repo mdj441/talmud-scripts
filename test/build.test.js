@@ -286,3 +286,8 @@ test('buildUserscript: החלונית המאוחדת לא משתמשת במזה�
   assert.ok(!/autoMsgPanel|autoReportBtn/.test(out), 'נמצא מזהה של סקריפט ההודעות/הדיווח הישן');
   assert.ok(out.includes('tt-panel'));
 });
+
+test('הגרסה בחלונית זהה לגרסת החבילה', async () => {
+  const { PANEL_VERSION } = await import('../src/ui/panel.js');
+  assert.equal(PANEL_VERSION, JSON.parse(readFileSync(new URL('../package.json', import.meta.url), 'utf8')).version);
+});
