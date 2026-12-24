@@ -42,6 +42,9 @@
           { id: '023456789', idType: '1', first: 'שמעון', last: 'לוי', birth: '02/02/1991' },
         ],
       },
+      // (שדה `left` = תאריך עזיבה DD/MM/YYYY; השורה נשארת ברשימה גם אחרי העזיבה, כמו באתר)
+      // מזהים שהאתר מודיע עליהם "הצלחה" בקליטה אך שורה חדשה לא נוספת לרשימה
+      confirmLost: [],
       // תלמידים שהמערכת מכירה (ניתן לקלוט ישירות): id → פרטים
       known: {
         '034567890': { first: 'לוי', last: 'ישראלי', birth: '03/03/1992' },
@@ -121,6 +124,11 @@
     const t = norm(identity);
     return enrolledOf(db, stId).filter((s) => norm(s.id) === t);
   }
+  // הרישום כבר הסתיים: יש תאריך עזיבה, והוא לא עתידי
+  function hasLeft(s) {
+    const m = /^(\d{2})\/(\d{2})\/(\d{4})$/.exec(String((s && s.left) || ''));
+    return !!m && new Date(Number(m[3]), Number(m[2]) - 1, Number(m[1])) <= new Date();
+  }
   function enroll(db, stId, student) {
     db.enrolled[String(stId)] = db.enrolled[String(stId)] || [];
     db.enrolled[String(stId)].push(student);
@@ -142,5 +150,5 @@
     return m ? decodeURIComponent(m[1]) : null;
   }
 
-  window.__mockDb = { KEY, load, save, reset, pad9, norm, log, instituteOf, branchToInstituteId, studyTypesOf, enrolledOf, findEnrolled, enroll, session, setSession, query, defaultScenario };
+  window.__mockDb = { KEY, load, save, reset, pad9, norm, log, instituteOf, branchToInstituteId, studyTypesOf, enrolledOf, findEnrolled, hasLeft, enroll, session, setSession, query, defaultScenario };
 })();

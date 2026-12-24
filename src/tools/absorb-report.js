@@ -107,33 +107,66 @@ export function absorbNormalizeId(raw) {
 
 const ABSORB_ID_CELL_RE = /^[0-9A-Za-z][0-9A-Za-z\s-]{3,}$/;
 
+// #4: עמודת "תאריך עזיבה" ברשימת התלמידים. המיקום נקרא מהכותרת; ABSORB_DEPART_COL הוא ברירת-המחדל (כמו בעזיבה).
+const ABSORB_DEPART_COL = 9;
+export function absorbDepartColumn(headerCells) {
+  if (!Array.isArray(headerCells)) return null;
+  const i = headerCells.findIndex((h) => /תאריך\s+עזיבה/.test(String(h == null ? '' : h)));
+  return i === -1 ? null : i;
+}
+
+const absorbDateKey = (dmy) => dmy.split('/').reverse().join('');
+
+// מצב הרישום לפי תא תאריך-העזיבה: ריק → 'active'; תאריך עד היום (כולל) → 'ended'; עתידי, או תוכן שאינו תאריך → 'leaving'.
+function absorbRowState(departDate, asOf) {
+  if (!departDate) return 'active';
+  return dateIsValidDMY(departDate) && absorbDateKey(departDate) <= absorbDateKey(asOf) ? 'ended' : 'leaving';
+}
+
 // טהורה. `rows` = שורות-תאים; עמודה 3 = ת.ז./דרכון. `count` = תווית הספירה כשער:
 // 0 → "לא נמצא" תמיד; 1 → מותר fallback לשורת-נתונים יחידה; 2+ → רק התאמה מדויקת; null → בלי שער.
 // ממצא 10: ה-fallback מותר רק כשהתא מכיל את ספרות המזהה (אחרי נרמול). שורה יחידה עם מזהה *אחר*
 // אינה הצלחה: {found:false, singleOther:<התא>}, והזרימה מדווחת "לאמת ידנית".
 // ממצא ב-3: התווית אומרת 1+ אך אף תא לא זוהה כמזהה (למשל עמודה 3 אינה עמודת המזהה): הרשימה לא
 // קריאה, {found:false, unreadable:true}, והזרימה לא לוחצת "קליטה" על תלמיד שאולי כבר ברשימה.
-export function analyzeGrid(rows, identity, count) {
+//
+// #4: שורה של התלמיד עם תאריך עזיבה אינה "קיים" (הרישום הישן נשאר ברשימה גם אחרי העזיבה). שורה פעילה גוברת
+// תמיד. בלי שורה פעילה: {found:false, leaving:true, departDate} כשהעזיבה עתידית (עדיין רשום, המשתמש מחליט),
+// או {found:false, ended:true, departDate} כשכל הרישומים הסתיימו (אפשר לקלוט; אינו אימות אחרי קליטה).
+// opts: departCol = מיקום העמודה (מהכותרת), asOf = "היום" DD/MM/YYYY.
+export function analyzeGrid(rows, identity, count, opts) {
   const none = { found: false, matchType: null };
   if (count === 0) return none;
   if (!Array.isArray(rows)) return none;
   const target = absorbNormalizeId(identity);
   if (!target) return none;
+  const departCol = opts && opts.departCol != null ? opts.departCol : ABSORB_DEPART_COL;
+  const asOf = (opts && opts.asOf) || dateTodayDMY();
   let dataRows = 0;
-  let exact = false;
   let lastCell = '';
+  let lastDepart = '';
+  const matches = []; // תאריכי-העזיבה של השורות שהמזהה שלהן תואם בדיוק
   for (const row of rows) {
     if (!Array.isArray(row) || row.length < 4) continue;
     const cell = String(row[3] == null ? '' : row[3]).trim();
     if (!ABSORB_ID_CELL_RE.test(cell)) continue;
     dataRows++;
     lastCell = cell;
-    if (absorbNormalizeId(cell) === target) exact = true;
+    lastDepart = String(row[departCol] == null ? '' : row[departCol]).trim();
+    if (absorbNormalizeId(cell) === target) matches.push(lastDepart);
   }
-  if (exact) return { found: true, matchType: 'exact' };
+  const verdict = (departDates, matchType) => {
+    const inState = (state) => departDates.filter((d) => absorbRowState(d, asOf) === state);
+    if (inState('active').length) return { found: true, matchType };
+    const leaving = inState('leaving');
+    if (leaving.length) return { found: false, matchType: null, leaving: true, departDate: leaving[0] };
+    const latest = departDates.reduce((a, b) => (absorbDateKey(b) > absorbDateKey(a) ? b : a));
+    return { found: false, matchType: null, ended: true, departDate: latest };
+  };
+  if (matches.length) return verdict(matches, 'exact');
   if (dataRows === 0 && typeof count === 'number' && count >= 1) return { found: false, matchType: null, unreadable: true };
   if (dataRows === 1 && (count == null || count === 1)) {
-    if (absorbNormalizeId(lastCell).includes(target)) return { found: true, matchType: 'single-row-fallback' };
+    if (absorbNormalizeId(lastCell).includes(target)) return verdict([lastDepart], 'single-row-fallback');
     return { found: false, matchType: null, singleOther: lastCell };
   }
   return none;

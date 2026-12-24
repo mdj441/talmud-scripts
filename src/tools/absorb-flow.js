@@ -24,7 +24,7 @@ import { readMessagePopup, pressMessagePopupContinueAsync } from '../core/popup.
 import {
   ABSORB_IDS, ABSORB_NEW_IDS, ABSORB_GENDER_LABELS, ABSORB_FAMILY_STATUS_LABELS,
   absorbSetAndWait, absorbSelectOption, absorbFireElement, absorbRunClientValidation, absorbCollectValidationMessages,
-  absorbActivateStudentsTab, readAbsorbGridRows, absorbSearch, absorbSearchFailReason, absorbCountGate, absorbButtonEl,
+  absorbActivateStudentsTab, readAbsorbGridRows, readAbsorbDepartCol, absorbSearch, absorbSearchFailReason, absorbCountGate, absorbButtonEl,
   ABSORB_SEARCH_FAILED_ACTION, ABSORB_GRID_STALE_ACTION, absorbReadAndHidePopup, absorbModalVisible,
   absorbCloseAcceptModal, absorbNewStudentPageMatches, absorbWaitOutcome, ABSORB_SEARCH_BUDGET_MS,
 } from './absorb-dom.js';
@@ -53,6 +53,16 @@ function verifyListAction(code, branch) {
 }
 function searchListAction(code, branch) {
   return verifyListAction(code, branch);
+}
+// #4: לתלמיד יש ברשימה שורה ישנה עם תאריך עזיבה, ולכן "חפש את המספר" לא מספיק: מה שקובע הוא שורה בלי תאריך עזיבה.
+function activeRowAction(code, branch) {
+  return `פתח את רשימת התלמידים של סוג ${code} בסניף ${branch} וחפש לפי המספר שורה בלי תאריך עזיבה. אם אינו שם, קלוט ידנית`;
+}
+function analyzeCurrentGrid(identity, search) {
+  const rows = readAbsorbGridRows();
+  const departCol = readAbsorbDepartCol();
+  if (rows.length && departCol == null) log('[חיפוש] הכותרת "תאריך עזיבה" לא נמצאה ברשימה: קוראים לפי המיקום הרגיל');
+  return analyzeGrid(rows, identity, absorbCountGate(search), { departCol });
 }
 // "נחסם" עם הודעת האתר: לאזהרת "רשום במוסד אחר" יש פתרון בלחיצה (אשר המשך); לכל חלונית אחרת, הוראה כללית.
 function blockedResult(mk, text, generalAction) {
@@ -317,7 +327,7 @@ async function verifyAfterNewStudent(task, identity, mk, gen) {
     if (input && btn) {
       const search = await absorbSearch(input, btn, identity, gen);
       if (search.executed) {
-        const grid = analyzeGrid(readAbsorbGridRows(), identity, absorbCountGate(search));
+        const grid = analyzeCurrentGrid(identity, search);
         if (grid.found) {
           S.justSaved = null;
           return mk(ABSORB_STATUS.OK_NEW, note, '');
@@ -389,7 +399,7 @@ export async function processStudent(task, gen) {
   const savedNote = justSaved ? pendingSaveNote() : '';
   // ממצא ב-9: "אישור" שנלחץ לשורה הזו והביא טעינה מלאה של אותו דף: "נמצא ברשימה" = נקלט, לא "כבר קיים".
   const justConfirmed = !!(S.pendingConfirm && S.pendingConfirm.idx === myIdx && absorbNormalizeId(S.pendingConfirm.identity) === absorbNormalizeId(identity));
-  const preGrid = analyzeGrid(readAbsorbGridRows(), identity, absorbCountGate(pre));
+  const preGrid = analyzeCurrentGrid(identity, pre);
   if (preGrid.found) {
     const via = preGrid.matchType === 'single-row-fallback' ? 'התאמה לפי שורה יחידה ברשימה' : '';
     if (justSaved) { S.justSaved = null; log('[תלמיד חדש] נמצא ברשימה אחרי השמירה → נקלט'); return mk(ABSORB_STATUS.OK_NEW, [savedNote, via].filter(Boolean).join(' | '), ''); }
@@ -409,11 +419,19 @@ export async function processStudent(task, gen) {
     log(`[קליטה] ברשימה שורה אחת עם מזהה אחר (${maskId(preGrid.singleOther)}): לאמת ידנית`);
     return mk(ABSORB_STATUS.VERIFY, [savedNote, `ברשימה שורה אחת עם מזהה אחר: ${preGrid.singleOther}`].filter(Boolean).join(' | '), searchListAction(code, branch));
   }
+  if (preGrid.leaving) {
+    // #4: הרישום הקיים מסתיים בתאריך עתידי: עדיין רשום, אבל לא יישאר. לא הצלחה, ולא קולטים בלי החלטה של המשתמש.
+    S.justSaved = null;
+    log(`[קליטה] רשום עם תאריך עזיבה שעוד לא הגיע (${preGrid.departDate}): לבדוק ידנית`);
+    return mk(ABSORB_STATUS.VERIFY, [savedNote, `רשום בסוג הלימוד עם תאריך עזיבה ${preGrid.departDate}, שעוד לא הגיע`].filter(Boolean).join(' | '),
+      'התלמיד עדיין רשום, והרישום יסתיים בתאריך הזה. אם הוא ממשיך ללמוד, טפל בעזיבה באתר, או הרץ את הקליטה שוב אחרי התאריך');
+  }
   if (justSaved) {
     // נשמר בדף תלמיד-חדש אך לא ברשימה: לא קולטים שוב, מדווחים לבדיקה ידנית.
     S.justSaved = null;
     return mk(ABSORB_STATUS.SAVED_UNVERIFIED, [savedNote, 'התלמיד נשמר בדף תלמיד-חדש אך לא נמצא ברשימת התלמידים'].filter(Boolean).join(' | '), verifyListAction(code, branch));
   }
+  if (preGrid.ended) log(`[קליטה] ברשימה רק רישום קודם שהסתיים ב-${preGrid.departDate}: ממשיכים לקליטה`);
   checkStop('after-precheck', gen);
 
   // ── שלב 3: "קליטה" ──
@@ -516,7 +534,7 @@ export async function processStudent(task, gen) {
     if (!verifyInput || !verifyBtn) return mk(ABSORB_STATUS.SAVED_UNVERIFIED, popupDetail || 'שדות החיפוש נעלמו אחרי הקליטה', verifyListAction(code, branch));
     const verify = await absorbSearch(verifyInput, verifyBtn, identity, gen);
     if (!verify.executed) return mk(ABSORB_STATUS.SAVED_UNVERIFIED, absorbSearchFailReason(verify), ABSORB_SEARCH_FAILED_ACTION);
-    const found = analyzeGrid(readAbsorbGridRows(), identity, absorbCountGate(verify));
+    const found = analyzeCurrentGrid(identity, verify);
     if (found.found) { log('◀ נקלט'); return mk(ABSORB_STATUS.OK, popupDetail || (found.matchType === 'single-row-fallback' ? 'התאמה לפי שורה יחידה ברשימה' : ''), ''); }
     if (found.unreadable) {
       log(`◀ הרשימה מדווחת ${verify.count} תוצאות אך לא נקראו מזהים: לאמת ידנית`);
@@ -525,6 +543,12 @@ export async function processStudent(task, gen) {
     if (found.singleOther) {
       log(`◀ ברשימה שורה אחת עם מזהה אחר (${maskId(found.singleOther)}): לאמת ידנית`);
       return mk(ABSORB_STATUS.VERIFY, [popupDetail, `ברשימה שורה אחת עם מזהה אחר: ${found.singleOther}`].filter(Boolean).join(' | '), searchListAction(code, branch));
+    }
+    if (found.ended || found.leaving) {
+      // #4: השורה הישנה הייתה ברשימה גם לפני הקליטה, ולכן אינה ראיה.
+      log(`◀ לא אומת: ברשימה רק רישום קודם עם תאריך עזיבה ${found.departDate}`);
+      const old = found.ended ? `ברשימה רק רישום קודם שהסתיים ב-${found.departDate}` : `ברשימה רק רישום עם תאריך עזיבה ${found.departDate}`;
+      return mk(ABSORB_STATUS.UNVERIFIED, [popupDetail, old].filter(Boolean).join(' | '), activeRowAction(code, branch));
     }
     log('◀ לא אומת ברשימה');
     return mk(ABSORB_STATUS.UNVERIFIED, popupDetail || 'לא נמצא ברשימה אחרי הקליטה', searchListAction(code, branch));

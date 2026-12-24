@@ -7,7 +7,7 @@ import { firePostback, waitPRM } from '../core/prm.js';
 import { readMessagePopup, hideMessagePopupAsync } from '../core/popup.js';
 import { log, maskId, maskIdsInText } from '../core/log.js';
 import { getPage, NAV_POSTBACK_BUDGET_MS } from '../core/navigate.js';
-import { absorbParseCount, absorbParsePostbackFromHref, absorbNormalizeId } from './absorb-report.js';
+import { absorbParseCount, absorbParsePostbackFromHref, absorbNormalizeId, absorbDepartColumn } from './absorb-report.js';
 import { checkStop, sleepCheckStop } from './absorb-state.js';
 
 const BASE = 'ContentPlaceHolder1_tabStudyTypeDetails_StudentList_ucStudentsSearchDetails';
@@ -171,6 +171,14 @@ export function readAbsorbGridRows() {
   return Array.from(grid.querySelectorAll('tr')).map(
     (tr) => Array.from(tr.querySelectorAll('td')).map((td) => (td.textContent || '').trim())
   );
+}
+
+// #4: מיקום עמודת "תאריך עזיבה" לפי שורת-הכותרת (null = אין כותרת כזו, ואז ברירת-המחדל של analyzeGrid).
+export function readAbsorbDepartCol() {
+  const grid = $el(ABSORB_IDS.grid);
+  if (!grid || typeof grid.querySelectorAll !== 'function' || isStale(grid)) return null;
+  const headerRow = Array.from(grid.querySelectorAll('tr')).find((tr) => tr.querySelectorAll('th').length > 0);
+  return headerRow ? absorbDepartColumn(Array.from(headerRow.querySelectorAll('th,td')).map((c) => c.textContent || '')) : null;
 }
 
 function readCountText() {

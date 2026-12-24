@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {
   ABSORB_STATUS, ABSORB_TSV_HEADER, ABSORB_CSV_HEADER, ABSORB_TEMPLATE_HEADER,
-  analyzeGrid, isAbsorbSuccess, absorbStatusKey, absorbRowsNeedingAttention,
+  analyzeGrid, absorbDepartColumn, isAbsorbSuccess, absorbStatusKey, absorbRowsNeedingAttention,
   buildResultsTsv, buildResultsCsvRows, buildRemainingReport, summarizeAbsorbResults,
   absorbParsePostbackFromHref, absorbParseCount, absorbQueueIsStale, makeAbsorbResult,
   absorbShouldRecord, absorbPrecheckDecision, absorbBranchSourceTrusted, absorbNavTimeoutIsNavigation,
@@ -105,6 +105,61 @@ test('analyzeGrid: שורת-כותרת לא נספרת כשורת-נתונים',
     ['', '1', 'תעודת זהות', 'ID 999999998', 'משה', 'כהן'],
   ];
   assert.deepEqual(analyzeGrid(rows, '999999998'), { found: true, matchType: 'single-row-fallback' });
+});
+
+// ─── תאריך עזיבה (#4): מי שעזב וחוזר לאותו סוג לימוד אינו "כבר קיים" ───────────
+// 11 עמודות כמו באתר: מזהה באינדקס 3, תאריך עזיבה באינדקס 9. "היום" מוזרק (asOf) כדי שהבדיקה לא תלויה ביום ההרצה.
+const ROW11 = (id, left) => ['', '1', 'תעודת זהות', id, 'משה', 'כהן', '01/01/1990', '600', '01/09/2025', left, ''];
+const ASOF = { asOf: '10/11/2026' };
+
+test('analyzeGrid (#4): רק שורה עם תאריך עזיבה שעבר → לא "קיים", ended עם התאריך', () => {
+  const r = analyzeGrid([ROW11('999999998', '01/11/2026')], '999999998', 1, ASOF);
+  assert.deepEqual(r, { found: false, matchType: null, ended: true, departDate: '01/11/2026' });
+});
+
+test('analyzeGrid (#4): שורה שעזבה ולידה שורה פעילה → "קיים", בכל סדר', () => {
+  const ended = ROW11('999999998', '01/11/2026');
+  const active = ROW11('999999998', '');
+  for (const rows of [[ended, active], [active, ended]]) {
+    assert.deepEqual(analyzeGrid(rows, '999999998', 2, ASOF), { found: true, matchType: 'exact' });
+  }
+});
+
+test('analyzeGrid (#4): כמה רישומים שהסתיימו → ended עם התאריך המאוחר', () => {
+  const rows = [ROW11('999999998', '15/06/2026'), ROW11('999999998', '01/09/2026'), ROW11('999999998', '30/12/2025')];
+  assert.deepEqual(analyzeGrid(rows, '999999998', 3, ASOF), { found: false, matchType: null, ended: true, departDate: '01/09/2026' });
+});
+
+test('analyzeGrid (#4): עזיבה מהיום = הסתיים; עזיבה עתידית = leaving (עדיין רשום), גם ליד רישום ישן שהסתיים', () => {
+  assert.equal(analyzeGrid([ROW11('999999998', '10/11/2026')], '999999998', 1, ASOF).ended, true);
+  const leaving = { found: false, matchType: null, leaving: true, departDate: '11/11/2026' };
+  assert.deepEqual(analyzeGrid([ROW11('999999998', '11/11/2026')], '999999998', 1, ASOF), leaving);
+  assert.deepEqual(analyzeGrid([ROW11('999999998', '11/11/2026'), ROW11('999999998', '15/06/2026')], '999999998', 2, ASOF), leaving);
+});
+
+test('analyzeGrid (#4): תוכן לא מוכר בעמודת העזיבה אינו "קיים" ואינו "הסתיים" → leaving, לבדיקה', () => {
+  assert.deepEqual(analyzeGrid([ROW11('999999998', 'במעבר')], '999999998', 1, ASOF), { found: false, matchType: null, leaving: true, departDate: 'במעבר' });
+});
+
+test('analyzeGrid (#4): תלמיד אחר שעזב לא משפיע; התאמה לפי שורה יחידה מתחשבת גם היא בעזיבה', () => {
+  assert.deepEqual(analyzeGrid([ROW11('001111118', '01/11/2026'), ROW11('999999998', '')], '999999998', 2, ASOF), { found: true, matchType: 'exact' });
+  assert.deepEqual(analyzeGrid([ROW11('001111118', '01/11/2026'), ROW11('023456789', '')], '999999998', 2, ASOF), { found: false, matchType: null });
+  assert.equal(analyzeGrid([ROW11('ID 999999998', '01/11/2026')], '999999998', 1, ASOF).ended, true);
+});
+
+test('analyzeGrid (#4): מיקום העמודה נמסר מהכותרת (departCol); בלי תאריך-היום משתמשים בהיום האמיתי', () => {
+  const row = ROW11('999999998', '01/11/2026');
+  row.splice(7, 1); // רשימה בלי עמודת "סוג לימוד": תאריך העזיבה זז לאינדקס 8
+  assert.equal(analyzeGrid([row], '999999998', 1, { departCol: 8, asOf: '10/11/2026' }).ended, true);
+  assert.equal(analyzeGrid([ROW11('999999998', '01/01/2020')], '999999998', 1).ended, true);
+  assert.equal(analyzeGrid([ROW11('999999998', '01/01/2199')], '999999998', 1).leaving, true);
+});
+
+test('absorbDepartColumn (#4): לפי טקסט הכותרת "תאריך עזיבה"; בלי כותרת → null', () => {
+  assert.equal(absorbDepartColumn(['', 'סדר קליטה', 'סוג מזהה', 'ת.ז. / דרכון', 'שם', 'שם משפחה', 'תאריך לידה', 'סוג לימוד', 'תאריך קליטה', ' תאריך  עזיבה ', 'מצב אישור']), 9);
+  assert.equal(absorbDepartColumn(['', 'ת.ז.', 'תאריך קליטה']), null);
+  assert.equal(absorbDepartColumn([]), null);
+  assert.equal(absorbDepartColumn(null), null);
 });
 
 // ─── סטטוסים ─────────────────────────────────────────────────────────────────

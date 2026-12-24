@@ -70,6 +70,57 @@ describe('קליטת תלמידים — סביבת דמה', () => {
     } finally { await context.close(); }
   });
 
+  // #4: מי שעזב וחוזר לאותו סוג לימוד. השורה הישנה (עם תאריך עזיבה) נשארת ברשימה, והיא לא "כבר קיים" ולא אימות.
+  const LEFT_ROW = (id, left) => ({ id, idType: '1', first: 'ראובן', last: 'כהן', birth: '01/01/1990', accepted: '01/09/2025', left });
+  const inDays = (n) => { const d = new Date(); d.setDate(d.getDate() + n); return [String(d.getDate()).padStart(2, '0'), String(d.getMonth() + 1).padStart(2, '0'), d.getFullYear()].join('/'); };
+
+  test('#4 עזב וחוזר לאותו סוג לימוד → נקלט, עם שורה פעילה חדשה; מי שיש לו גם שורה פעילה → "כבר קיים"', async () => {
+    const { context, page } = await session({ enrolled: { 10002: [LEFT_ROW('012345678', '15/06/2026'), LEFT_ROW('023456789', '15/06/2026'), LEFT_ROW('023456789', '')] } });
+    try {
+      const run = await runAbsorb(page, `00${T}600${T}012345678\n00${T}600${T}023456789`, { startUrl: URLS.institute(99900) });
+      assert.deepEqual(run.results.map((r) => r.status), ['נקלט', 'כבר קיים'], run.log);
+      assert.match(run.log, /רישום קודם שהסתיים ב-15\/06\/2026/, 'היומן מספר למה ממשיכים לקליטה: ' + run.log);
+      const db = await readMockDb(page);
+      const of = (id) => db.enrolled['10002'].filter((s) => s.id === id);
+      assert.deepEqual(of('012345678').map((s) => s.left || ''), ['15/06/2026', ''], 'נוספה שורה פעילה אחת ליד הישנה');
+      assert.equal(of('023456789').length, 2, 'למי שכבר פעיל לא נוספה שורה');
+    } finally { await context.close(); }
+  });
+
+  test('#4 האתר הודיע "הצלחה" אבל נשארה רק השורה הישנה → לא "נקלט"', async () => {
+    const { context, page } = await session({ enrolled: { 10002: [LEFT_ROW('012345678', '15/06/2026')] }, confirmLost: ['012345678'] });
+    try {
+      const run = await runAbsorb(page, `00${T}600${T}012345678`, { startUrl: URLS.institute(99900) });
+      assert.equal(run.results[0].status, 'לא נמצא ברשימה אחרי הקליטה', run.log);
+      assert.match(run.results[0].detail, /רק רישום קודם שהסתיים ב-15\/06\/2026/);
+      assert.match(run.results[0].action, /שורה בלי תאריך עזיבה/);
+    } finally { await context.close(); }
+  });
+
+  test('#4 תאריך עזיבה עתידי → "לבדוק ברשימה", בלי לקלוט', async () => {
+    const left = inDays(5);
+    const { context, page } = await session({ enrolled: { 10002: [LEFT_ROW('012345678', left)] } });
+    try {
+      const run = await runAbsorb(page, `00${T}600${T}012345678`, { startUrl: URLS.institute(99900) });
+      assert.equal(run.results[0].status, 'לבדוק ברשימה', run.log);
+      assert.ok(run.results[0].detail.includes(left), run.results[0].detail);
+      const db = await readMockDb(page);
+      assert.equal(db.enrolled['10002'].length, 1);
+      assert.ok(!(db.log || []).some((l) => /confirm 012345678/.test(l)), 'נלחץ "אישור" למרות עזיבה עתידית');
+    } finally { await context.close(); }
+  });
+
+  test('#4 עזב סוג לימוד אחד וחוזר לסוג אחר → נקלט כמו קודם', async () => {
+    const { context, page } = await session({ enrolled: { 10004: [LEFT_ROW('012345678', '15/06/2026')] } });
+    try {
+      const run = await runAbsorb(page, `00${T}600${T}012345678`, { startUrl: URLS.institute(99900) });
+      assert.equal(run.results[0].status, 'נקלט', run.log);
+      const db = await readMockDb(page);
+      assert.equal(db.enrolled['10002'].length, 1);
+      assert.equal(db.enrolled['10004'][0].left, '15/06/2026', 'הרישום הישן לא השתנה');
+    } finally { await context.close(); }
+  });
+
   test('9b ת.ז. קצרה → ריפוד → "כבר קיים"', async () => {
     const { context, page } = await session();
     try {
