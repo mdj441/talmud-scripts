@@ -36,6 +36,8 @@ export const S = {
   continueOtherInstitute: false,
   // #5: סומן "אשר מעבר סוג לימוד": על "רשום כבר במוסד זה" לוחצים "המשך", והלימודים הקודמים במוסד מסתיימים. נפרד מהקודם.
   continueSameInstitute: false,
+  // #5: {identity, branch, studyType} של כל שורות הטבלה, גם אדומות ומוסתרות בסינון, ובהרצה חוזרת גם של הריצות שלפניה.
+  listed: [],
   generation: 0,
 };
 
@@ -93,6 +95,7 @@ export function saveAbsorbState(extra) {
     pendingConfirm: S.pendingConfirm || null,
     continueOtherInstitute: !!S.continueOtherInstitute,
     continueSameInstitute: !!S.continueSameInstitute,
+    listed: S.listed,
   };
   if (extra) Object.assign(state, extra);
   try { sessionStorage.setItem(QUEUE_KEY, JSON.stringify(state)); } catch (e) { log('[מצב] שמירה נכשלה: ' + (e && e.message)); }
@@ -116,9 +119,9 @@ export function clearAbsorbState() {
 
 // ממצא 6: תמונת-התוצאות של הריצה האחרונה (sessionStorage, שורדת טעינת-דף): הלשונית מציגה אותה
 // באתחול כשאין ריצה/תור, כך ש"עצור" בזמן טעינה לא מעלים את הטבלה והדוח.
-export function saveAbsorbLastResults(results, report) {
+export function saveAbsorbLastResults(results, report, listed) {
   try {
-    sessionStorage.setItem(LAST_RESULTS_KEY, JSON.stringify({ results: Array.isArray(results) ? results : [], report: report || null, at: new Date().toISOString() }));
+    sessionStorage.setItem(LAST_RESULTS_KEY, JSON.stringify({ results: Array.isArray(results) ? results : [], report: report || null, listed: listed || [], at: new Date().toISOString() }));
   } catch (e) { /* אצווה לא נתקעת */ }
 }
 
@@ -164,4 +167,5 @@ export function absorbResetRun() {
   S.pendingConfirm = null;
   S.continueOtherInstitute = false;
   S.continueSameInstitute = false;
+  S.listed = [];
 }

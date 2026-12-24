@@ -254,6 +254,55 @@ describe('קליטת תלמידים — סביבת דמה', () => {
     }
   });
 
+  // #5: גם שורה שלא רצה (אדומה, או מוסתרת בסינון) אומרת שהתלמיד מופיע פעמיים. 123456782: ספרת ביקורת תקינה, כדי שהשורה תהיה "מוכנה".
+  const TWICE = { enrolled: { 10004: [LEFT_ROW('123456782', '')] } };
+  const active700 = async (page) => ((await readMockDb(page)).enrolled['10004'] || []).filter((s) => s.id === '123456782' && !s.left).length;
+  for (const [name, rows, filter, clicks, why] of [
+    ['אדומה (חסר סוג לימוד), אחרי לחיצה שנייה', [['600'], ['']], null, 2, /בשורה בלי סוג לימוד/],
+    ['אדומה ומוסתרת בסינון "מוכנות", בלחיצה אחת', [['600'], ['']], 'ready', 1, /בשורה בלי סוג לימוד/],
+    ['תקינה ומוסתרת בסינון "אזהרות"', [['600'], ['700'], ['600']], 'warn', 1, /גם בסוג לימוד 700/],
+  ]) {
+    test(`#5 השורה השנייה של התלמיד לא רצה: ${name} → האישור לא מסיים את הרישום הקיים`, async () => {
+      const { context, page } = await session(TWICE);
+      try {
+        await page.goto(URLS.institute(99900));
+        await waitForPanel(page);
+        await page.check('#tt-absorb-continue-same');
+        await fillPasteBox(page, ABSORB_SEL.input, rows.map(([st]) => `00${T}${st}${T}123456782`).join('\n'));
+        if (filter) await page.click(`button[data-filter="${filter}"]:visible`);
+        for (let i = 0; i < clicks; i++) await page.click(ABSORB_SEL.start);
+        await waitForRunDone(page);
+        const results = await readResults(page);
+        assert.deepEqual(results.map((r) => [r.studyType, r.status]), [['600', 'נחסם: רשום כבר במוסד זה']], await readLog(page));
+        assert.match(results[0].action, why);
+        assert.equal(await active700(page), 1, 'הרישום הקיים נשאר פעיל');
+      } finally { await context.close(); }
+    });
+  }
+
+  test('#5 הרצה חוזרת אחרי "נחסם": ההגנה זוכרת את השורה השנייה, גם אחרי טעינת דף; "רשימה חדשה" עם שורה אחת מאפשרת לאשר', async () => {
+    const { context, page } = await session(TWICE);
+    try {
+      await runAbsorb(page, `00${T}600${T}123456782\n00${T}700${T}123456782`, { startUrl: URLS.institute(99900), approveSame: true });
+      for (const reload of [false, true]) {
+        await page.click('#tt-absorb-keep-attention');
+        if (reload) { await page.reload(); await waitForPanel(page); await page.waitForSelector(`${ABSORB_SEL.start}:visible`); }
+        await page.check('#tt-absorb-continue-same');
+        await page.click(ABSORB_SEL.start);
+        await waitForRunDone(page);
+        const [r] = await readResults(page);
+        assert.equal(r.status, 'נחסם: רשום כבר במוסד זה', await readLog(page));
+        assert.match(r.action, /גם בסוג לימוד 700/, 'ההסבר נשאר גם בהרצה החוזרת');
+        assert.match(r.action, /"רשימה חדשה"/);
+        assert.equal(await active700(page), 1);
+      }
+      for (let i = 0; i < 2; i++) await page.click('#tt-absorb-new-run'); // לחיצה שנייה מאשרת
+      const run = await runAbsorb(page, `00${T}600${T}123456782`, { approveSame: true });
+      assert.deepEqual(run.results.map((r) => r.status), ['נקלט'], run.log);
+      assert.equal(await active700(page), 0, 'אחרי החלטה מפורשת המעבר מתבצע');
+    } finally { await context.close(); }
+  });
+
   test('#5 השורה הראשונה של התלמיד נקלטה אך לא אומתה → השנייה לא מסיימת אותה', async () => {
     const { context, page } = await session(SAME);
     try {

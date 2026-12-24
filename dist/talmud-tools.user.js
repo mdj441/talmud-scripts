@@ -2556,6 +2556,8 @@ const S = {
   continueOtherInstitute: false,
   // #5: סומן "אשר מעבר סוג לימוד": על "רשום כבר במוסד זה" לוחצים "המשך", והלימודים הקודמים במוסד מסתיימים. נפרד מהקודם.
   continueSameInstitute: false,
+  // #5: {identity, branch, studyType} של כל שורות הטבלה, גם אדומות ומוסתרות בסינון, ובהרצה חוזרת גם של הריצות שלפניה.
+  listed: [],
   generation: 0,
 };
 
@@ -2613,6 +2615,7 @@ function saveAbsorbState(extra) {
     pendingConfirm: S.pendingConfirm || null,
     continueOtherInstitute: !!S.continueOtherInstitute,
     continueSameInstitute: !!S.continueSameInstitute,
+    listed: S.listed,
   };
   if (extra) Object.assign(state, extra);
   try { sessionStorage.setItem(QUEUE_KEY, JSON.stringify(state)); } catch (e) { log('[מצב] שמירה נכשלה: ' + (e && e.message)); }
@@ -2636,9 +2639,9 @@ function clearAbsorbState() {
 
 // ממצא 6: תמונת-התוצאות של הריצה האחרונה (sessionStorage, שורדת טעינת-דף): הלשונית מציגה אותה
 // באתחול כשאין ריצה/תור, כך ש"עצור" בזמן טעינה לא מעלים את הטבלה והדוח.
-function saveAbsorbLastResults(results, report) {
+function saveAbsorbLastResults(results, report, listed) {
   try {
-    sessionStorage.setItem(LAST_RESULTS_KEY, JSON.stringify({ results: Array.isArray(results) ? results : [], report: report || null, at: new Date().toISOString() }));
+    sessionStorage.setItem(LAST_RESULTS_KEY, JSON.stringify({ results: Array.isArray(results) ? results : [], report: report || null, listed: listed || [], at: new Date().toISOString() }));
   } catch (e) { /* אצווה לא נתקעת */ }
 }
 
@@ -2684,6 +2687,7 @@ function absorbResetRun() {
   S.pendingConfirm = null;
   S.continueOtherInstitute = false;
   S.continueSameInstitute = false;
+  S.listed = [];
 }
 
 // ─── src/core/lock.js ───
@@ -3294,10 +3298,10 @@ function analyzeCurrentGrid(identity, search) {
   return analyzeGrid(rows, identity, absorbCountGate(search), { departCol });
 }
 // #5: אותו תלמיד ברשימה גם בסוג לימוד (או סניף) אחר, בכל מקום ברשימה: לפני השורה הזו או אחריה, ובלי קשר לתוצאה שלו שם. אישור
-// "רשום כבר במוסד זה" היה מסיים רישום שהרשימה עצמה מבקשת, ולכן לא מאשרים לבד.
+// "רשום כבר במוסד זה" היה מסיים רישום שהרשימה עצמה מבקשת, ולכן לא מאשרים לבד. נספרות גם שורות שלא רצות (S.listed).
 function otherRowOfStudent(task) {
   const id = absorbNormalizeId(task.identity);
-  return S.queue.find((t) => absorbNormalizeId(t.identity) === id
+  return S.queue.concat(S.listed).find((t) => absorbNormalizeId(t.identity) === id
     && (String(t.studyType) !== String(task.studyType) || normalizeBranch(t.branch) !== normalizeBranch(task.branch))) || null;
 }
 // "נחסם" עם הודעת האתר: ל"רשום במוסד אחר" ול"רשום כבר במוסד זה" (#5) יש פתרון בסימון אישור, אם עוד לא סומן; לכל חלונית אחרת, הוראה כללית.
@@ -3308,7 +3312,9 @@ function blockedResult(mk, text, generalAction) {
   const twin = isSame ? otherRowOfStudent(res) : null;
   if (twin) {
     res.listedTwice = true;
-    res.action = `התלמיד מופיע ברשימה גם בסוג לימוד ${twin.studyType} (סניף ${normalizeBranch(twin.branch) || twin.branch}), ואישור כאן היה עלול לסיים את הרישום שלו שם. החלט באיזה סוג לימוד הוא צריך להיות והשאר ברשימה רק אותו, או בדוק באתר אם אפשר לרשום אותו בשניהם`;
+    const where = twin.studyType ? `גם בסוג לימוד ${twin.studyType} (סניף ${normalizeBranch(twin.branch) || twin.branch || '?'}), ואישור כאן היה עלול לסיים את הרישום שלו שם`
+      : 'גם בשורה בלי סוג לימוד, ואישור כאן היה עלול לסיים רישום שהרשימה מבקשת';
+    res.action = `התלמיד מופיע ברשימה ${where}. החלט באיזה סוג לימוד הוא צריך להיות, לחץ "רשימה חדשה" והכנס אותו פעם אחת, או בדוק באתר אם אפשר לרשום אותו בשניהם`;
   } else if (isSame && !S.continueSameInstitute) res.action = BLOCKED_SAME_ACTION;
   else if (OTHER_INSTITUTE_RE.test(t) && !S.continueOtherInstitute) res.action = BLOCKED_OTHER_ACTION;
   return res;
@@ -3951,7 +3957,7 @@ function finishRun() {
   clearAbsorbStop();
   absorbDropRunLock(); // ממצא 5
   const report = buildRemainingReport(S.results);
-  saveAbsorbLastResults(S.results, report); // ממצא 6: תמונת-תוצאות אחרונה שורדת טעינת-דף
+  saveAbsorbLastResults(S.results, report, S.listed); // ממצא 6: תמונת-תוצאות אחרונה שורדת טעינת-דף
   log(`═══ סיום · ${report.summary}`);
   hook('onDone', S.results, report);
 }
@@ -4007,7 +4013,8 @@ async function runQueue() {
 }
 
 // מחזיר false כשלשונית אחרת רצה (ממצא 5); אחרת את ה-Promise של הריצה.
-async function absorbStartRun(tasks) {
+// #5: ‏listed = כל שורות הטבלה, גם מי שלא ירוץ. ‏rerun = המשך של הריצה הקודמת: בטבלה נשאר רק מי שדורש טיפול, ולכן מצרפים את הרשימה שלה.
+async function absorbStartRun(tasks, { listed = [], rerun = false } = {}) {
   if (!takeRunLock('התחלה')) return false;
   clearAbsorbStop();
   absorbNextGeneration();
@@ -4015,6 +4022,7 @@ async function absorbStartRun(tasks) {
   absorbResetRun();
   absorbResetLandings();
   S.queue = Array.isArray(tasks) ? tasks.slice() : [];
+  S.listed = listed.concat((rerun && (loadAbsorbLastResults() || {}).listed) || []);
   S.startedAt = new Date().toISOString();
   S.continueOtherInstitute = continueOtherInstituteFromPanel();
   if (S.continueOtherInstitute) log('[התחלה] "אשר המשך" מסומן: אזהרת "רשום כבר במוסד אחר" תאושר אוטומטית');
@@ -4064,6 +4072,7 @@ function absorbDiscardSavedQueue() {
 // השארית מסומנת "נעצר" והתוצאות מוצגות (מצב שמור שלא ממשיכים אותו).
 function finishStopped(st) {
   S.queue = st.queue;
+  S.listed = Array.isArray(st.listed) ? st.listed : [];
   S.results = Array.isArray(st.results) ? st.results : [];
   S.curIdx = st.curIdx || 0;
   S.lastRecordedIdx = S.curIdx - 1;
@@ -4129,6 +4138,7 @@ async function absorbResumeIfPending(opts) {
   if (S.pendingConfirm) log('[המשך] "אישור" נלחץ לפני הטעינה: אם התלמיד ברשימה, זה "נקלט"');
   S.continueOtherInstitute = !!st.continueOtherInstitute;
   S.continueSameInstitute = !!st.continueSameInstitute;
+  S.listed = Array.isArray(st.listed) ? st.listed : [];
   if (S.curIdx >= S.queue.length) { finishRun(); return false; }
 
   if (S.pendingSave && S.pendingSave.idx === S.curIdx) {
@@ -4654,6 +4664,7 @@ function absorbFriendlyError(reason, f) {
   return s;
 }
 
+const ID_PREFIX_RE = /^(דרכון|passport|tz|ת\.?ז\.?)\s*[:=]\s*/i;
 // לכל שורה מלאה: {level: ''|'warn'|'bad', msg}. ctx: {branches: [..]|null, studyTypesFor(branch) → [..]|null}.
 // אדום = לא ירוץ; צהוב = ירוץ עם אזהרה (ספרת-ביקורת, כפילות). מחזיר גם את המשימות שירוצו.
 function absorbValidateRows(list, ctx) {
@@ -4684,7 +4695,7 @@ function absorbValidateRows(list, ctx) {
       if (Array.isArray(known) && known.length && !known.includes(String(f.studyType).trim())) { level = 'bad'; msg = 'סוג לימוד לא נמצא בסניף הזה'; }
     }
     if (!level) {
-      const key = `${String(f.branch).trim().padStart(2, '0')}|${String(f.studyType).trim()}|${absorbNormalizeId(bare.replace(/^(דרכון|passport|tz|ת\.?ז\.?)\s*[:=]\s*/i, ''))}`;
+      const key = `${String(f.branch).trim().padStart(2, '0')}|${String(f.studyType).trim()}|${absorbNormalizeId(bare.replace(ID_PREFIX_RE, ''))}`;
       if (seen.has(key)) { level = 'warn'; msg = `כפול של שורה ${seen.get(key) + 1}`; }
       else {
         seen.set(key, i);
@@ -5031,6 +5042,8 @@ async function start() {
   if (!v.tasks.length) { ui.status('אין תלמידים שיכולים לרוץ. תקן את השורות האדומות'); return; }
   awaitingErrorConfirm = false;
   lastRunRows = grid.filled();
+  const listed = listedStudents();
+  const rerun = stage === 'fix';
   renderReport(null);
   renderStaleQueue(null);
   results = [];
@@ -5044,8 +5057,14 @@ async function start() {
   ui.progress(0, v.tasks.length);
   ui.status(`מתחיל: ${plural(v.tasks.length, 'תלמיד אחד', 'N תלמידים')}…`);
   log(`[התחלה] ${v.tasks.length} תלמידים · תאריך קליטה "${startDate() || '(היום)'}"`);
-  const started = await absorbStartRun(v.tasks);
+  const started = await absorbStartRun(v.tasks, { listed, rerun });
   if (started === false) setRunning(false); // ממצא 5: לשונית אחרת רצה; ההודעה הוצגה דרך onLocked
+}
+
+// #5: כל שורות הטבלה, גם אדומות ומוסתרות בסינון: תלמיד שמופיע בשני סוגי לימוד לא מועבר לבד, גם כשרק שורה אחת שלו רצה.
+function listedStudents() {
+  return grid.filled().map(({ fields: f }) => ({ identity: String(f.identifier || '').trim().replace(ID_PREFIX_RE, ''), branch: String(f.branch || '').trim(), studyType: String(f.studyType || '').trim() }))
+    .filter((r) => r.identity);
 }
 
 function setRunText(text) { setText(`${P}-runtext`, text); }

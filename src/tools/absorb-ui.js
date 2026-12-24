@@ -172,6 +172,7 @@ export function absorbFriendlyError(reason, f) {
   return s;
 }
 
+const ID_PREFIX_RE = /^(דרכון|passport|tz|ת\.?ז\.?)\s*[:=]\s*/i;
 // לכל שורה מלאה: {level: ''|'warn'|'bad', msg}. ctx: {branches: [..]|null, studyTypesFor(branch) → [..]|null}.
 // אדום = לא ירוץ; צהוב = ירוץ עם אזהרה (ספרת-ביקורת, כפילות). מחזיר גם את המשימות שירוצו.
 export function absorbValidateRows(list, ctx) {
@@ -202,7 +203,7 @@ export function absorbValidateRows(list, ctx) {
       if (Array.isArray(known) && known.length && !known.includes(String(f.studyType).trim())) { level = 'bad'; msg = 'סוג לימוד לא נמצא בסניף הזה'; }
     }
     if (!level) {
-      const key = `${String(f.branch).trim().padStart(2, '0')}|${String(f.studyType).trim()}|${absorbNormalizeId(bare.replace(/^(דרכון|passport|tz|ת\.?ז\.?)\s*[:=]\s*/i, ''))}`;
+      const key = `${String(f.branch).trim().padStart(2, '0')}|${String(f.studyType).trim()}|${absorbNormalizeId(bare.replace(ID_PREFIX_RE, ''))}`;
       if (seen.has(key)) { level = 'warn'; msg = `כפול של שורה ${seen.get(key) + 1}`; }
       else {
         seen.set(key, i);
@@ -549,6 +550,8 @@ async function start() {
   if (!v.tasks.length) { ui.status('אין תלמידים שיכולים לרוץ. תקן את השורות האדומות'); return; }
   awaitingErrorConfirm = false;
   lastRunRows = grid.filled();
+  const listed = listedStudents();
+  const rerun = stage === 'fix';
   renderReport(null);
   renderStaleQueue(null);
   results = [];
@@ -562,8 +565,14 @@ async function start() {
   ui.progress(0, v.tasks.length);
   ui.status(`מתחיל: ${plural(v.tasks.length, 'תלמיד אחד', 'N תלמידים')}…`);
   log(`[התחלה] ${v.tasks.length} תלמידים · תאריך קליטה "${startDate() || '(היום)'}"`);
-  const started = await absorbStartRun(v.tasks);
+  const started = await absorbStartRun(v.tasks, { listed, rerun });
   if (started === false) setRunning(false); // ממצא 5: לשונית אחרת רצה; ההודעה הוצגה דרך onLocked
+}
+
+// #5: כל שורות הטבלה, גם אדומות ומוסתרות בסינון: תלמיד שמופיע בשני סוגי לימוד לא מועבר לבד, גם כשרק שורה אחת שלו רצה.
+function listedStudents() {
+  return grid.filled().map(({ fields: f }) => ({ identity: String(f.identifier || '').trim().replace(ID_PREFIX_RE, ''), branch: String(f.branch || '').trim(), studyType: String(f.studyType || '').trim() }))
+    .filter((r) => r.identity);
 }
 
 function setRunText(text) { setText(`${P}-runtext`, text); }
