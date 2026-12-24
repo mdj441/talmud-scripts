@@ -18,6 +18,7 @@ export const URLS = {
   studyTypeCurrent: () => `${SITE}/StudyType/StudyTypeDetails.aspx`, // דרך הגריד: בלי query (F3)
   newStudent: () => `${SITE}/Students/StudentsDetails.aspx?`,
   messages: () => `${SITE}/Association/Default.aspx`,
+  other: () => `${SITE}/Reports/ReportResult.aspx`, // #6: דף לא מוכר עם עץ-צד
 };
 
 const PAGES = {
@@ -25,6 +26,7 @@ const PAGES = {
   '/StudyType/StudyTypeDetails.aspx': 'studytype.html',
   '/Students/StudentsDetails.aspx': 'student.html',
   '/Association/Default.aspx': 'messages.html',
+  '/Reports/ReportResult.aspx': 'other.html',
 };
 
 const MIME = { '.html': 'text/html; charset=utf-8', '.js': 'text/javascript; charset=utf-8', '.css': 'text/css; charset=utf-8', '.json': 'application/json' };
@@ -159,10 +161,11 @@ export async function readReport(page, sel = ABSORB_SEL) {
   return evalRetry(page, (s) => { const el = document.querySelector(s.report); return el ? el.innerText : ''; }, sel);
 }
 
-// זרימה שלמה: הדבקה → התחל → המתנה לסיום → תוצאות. continueOther=false מבטל את "אשר המשך" (מסומן כברירת-מחדל, הכרעה ט).
-export async function runAbsorb(page, text, { startUrl, startDate = '', sel = ABSORB_SEL, timeoutMs = 90000, continueOther } = {}) {
+// זרימה שלמה: הדבקה → התחל → המתנה לסיום → תוצאות. continueOther=false מבטל את "אשר המשך" (מסומן כברירת-מחדל, הכרעה ט). approveSame=true מסמן "אשר מעבר סוג לימוד" (#5; כבוי כברירת-מחדל).
+export async function runAbsorb(page, text, { startUrl, startDate = '', sel = ABSORB_SEL, timeoutMs = 90000, continueOther, approveSame } = {}) {
   if (startUrl) await page.goto(startUrl);
   await waitForPanel(page, sel);
+  if (approveSame) await page.check('#tt-absorb-continue-same');
   if (continueOther === false) await page.uncheck('#tt-absorb-continue-other');
   await fillPasteBox(page, sel.input, text);
   if (startDate) await page.fill(sel.startDate, startDate);

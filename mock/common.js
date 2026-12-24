@@ -57,6 +57,7 @@
     if (!mm) return { kind: 'none' };
     const id = window.__mockDb.branchToInstituteId(db, mm[1]);
     if (!id) return { kind: 'async', apply: () => showMessage('סניף לא נמצא', ['ok']) };
+    if (db.treeHijacked) return /ReportResult/.test(location.pathname) ? { kind: 'none' } : { kind: 'navigate', url: '/Reports/ReportResult.aspx' }; // #6
     window.__mockDb.setSession(db, { instituteId: id, studyTypeId: null });
     return { kind: 'navigate', url: typeof urlAfter === 'function' ? urlAfter(id) : (urlAfter || (location.pathname + location.search)) };
   }

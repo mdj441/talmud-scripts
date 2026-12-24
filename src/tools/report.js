@@ -10,7 +10,7 @@ import { $el, isVisible, sleep, waitFor } from '../core/dom.js';
 import { log, maskIdsInText } from '../core/log.js';
 import { waitPRM, firePostback } from '../core/prm.js';
 import { readMessagePopup, hideMessagePopupAsync } from '../core/popup.js';
-import { getPage, gotoInstitute, readBranchesFromTree, parsePostbackHref } from '../core/navigate.js';
+import { getPage, gotoInstitute, navFailAction, readBranchesFromTree, parsePostbackHref } from '../core/navigate.js';
 import { holdRunLock, dropRunLock } from '../core/lock.js';
 
 export const REPORT_STATE_KEY = 'talmud.report.state';
@@ -278,7 +278,7 @@ async function reportEnsureBranchPage(state, idx, branch) {
   const landings = reportBumpLandings(state.landings, idx);
   state.landings = landings;
   if (landings.count > REPORT_MAX_LANDINGS) {
-    return reportMakeResult(branch, REPORT_STATUS.ERROR, `הדף לא הגיע לסניף ${branch} אחרי ${REPORT_MAX_LANDINGS} טעינות`, reportManualAction(branch));
+    return reportMakeResult(branch, REPORT_STATUS.ERROR, `הדף לא הגיע לסניף ${branch} אחרי ${REPORT_MAX_LANDINGS} טעינות`, navFailAction(reportManualAction(branch)));
   }
   reportTouch(state);
   reportSaveState(state);
@@ -287,14 +287,14 @@ async function reportEnsureBranchPage(state, idx, branch) {
   const res = await gotoInstitute(branch);
   if (!res || res.ok === false) {
     if (res && res.notFound) return reportMakeResult(branch, REPORT_STATUS.ERROR, res.reason, `ודא שסניף ${branch} מופיע בעץ-הצד, ושלח ידנית`);
-    return reportMakeResult(branch, REPORT_STATUS.ERROR, (res && res.reason) || 'הניווט נכשל', reportManualAction(branch));
+    return reportMakeResult(branch, REPORT_STATUS.ERROR, (res && res.reason) || 'הניווט נכשל', navFailAction(reportManualAction(branch)));
   }
   const t0 = Date.now();
   while (Date.now() - t0 < REPORT_NAV_WATCHDOG_MS) {
     await sleep(200);
     if (reportOnRightPage(branch)) { log('[ניווט] הדף התעדכן בלי טעינה מלאה: ממשיכים במקום'); return null; }
   }
-  return reportMakeResult(branch, REPORT_STATUS.ERROR, `הניווט לסניף ${branch} לא הביא טעינת דף תוך ${Math.round(REPORT_NAV_WATCHDOG_MS / 1000)} שניות`, reportManualAction(branch));
+  return reportMakeResult(branch, REPORT_STATUS.ERROR, `הניווט לסניף ${branch} לא הביא טעינת דף תוך ${Math.round(REPORT_NAV_WATCHDOG_MS / 1000)} שניות`, navFailAction(reportManualAction(branch)));
 }
 
 async function reportFireButton(btn) {

@@ -4,7 +4,7 @@ import {
   getPage, classifyUrl, findStudyTypeRow, findStudyTypeRowPosition, gridToRows, gridPageSignature, gridStudyTypes,
   gotoStudyTypeFromInstitute, gotoInstitute, gotoStudyType, findBranchHref, branchesFromTreeHrefs, parsePostbackHref,
   parseBranchFromH1, parseStudyTypeFromH1, parseSelectedRowIndex, normalizeBranch,
-  parseInstituteId, parseInstituteStudyTypeId, institutesPageUrl, readBranchesFromTree,
+  parseInstituteId, parseInstituteStudyTypeId, institutesPageUrl, readBranchesFromTree, navFailAction,
 } from '../src/core/navigate.js';
 
 // עובדות מהאתר החי (30.10.2026): הדף הולך אחרי ה-session של השרת ולא אחרי הכתובת. הסניף בדף
@@ -341,6 +341,13 @@ test('gotoStudyType: דף בלי עץ (תלמיד-חדש) → לדף המוסד�
     assert.equal(res.method, 'url');
     assert.equal(globalThis.location.href, HUB);
   });
+});
+
+test('navFailAction (#6): בדף לא מוכר קודם "ייתכן שלשונית אחרת" ואחריה ההוראה הרגילה; בדף מוכר רק ההוראה', async () => {
+  await withPage({ url: 'https://talmud.edu.gov.il/Reports/ReportResult.aspx' }, () => {
+    assert.equal(navFailAction('פתח ידנית'), 'ייתכן שלשונית אחרת של תלמו"ד פעילה באותה כניסה. סגור אותה והרץ שוב. אם זה חוזר: פתח ידנית');
+  });
+  for (const url of [INST_00, ST_NO_QUERY]) await withPage({ url, h1: '' }, () => assert.equal(navFailAction('פתח ידנית'), 'פתח ידנית'));
 });
 
 test('gotoStudyType: סניף/סוג לא-תקינים → ok:false בלי לגעת בדף', async () => {

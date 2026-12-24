@@ -11,7 +11,7 @@ import { firePostback, waitPRM } from '../core/prm.js';
 import { readMessagePopup, hideMessagePopupAsync } from '../core/popup.js';
 import { log, maskId, maskIdsInText } from '../core/log.js';
 import { padId9, isValidIsraeliId } from '../core/identity.js';
-import { getPage, gotoInstitute, normalizeBranch, parsePostbackHref, STUDENT_RESERVE_MS, runBudgetMs } from '../core/navigate.js';
+import { getPage, gotoInstitute, navFailAction, normalizeBranch, parsePostbackHref, STUDENT_RESERVE_MS, runBudgetMs } from '../core/navigate.js';
 import { holdRunLock, dropRunLock } from '../core/lock.js';
 import { dateTodayDMY, dateIsValidDMY } from '../core/dates.js';
 
@@ -802,7 +802,7 @@ async function departEnsureBranch(task) {
   const res = await gotoInstitute(branch);
   if (!res || res.ok === false) {
     if (res && res.notFound) return { ok: false, status: DEPART_STATUS.BRANCH_NOT_FOUND, detail: res.reason, action: 'בדוק את מספר הסניף. אם הוא קיים, פתח את דף המוסד שלו ידנית והרץ שוב את השורה' };
-    return { ok: false, status: DEPART_STATUS.ERROR, detail: (res && res.reason) || 'הניווט לסניף נכשל', action: departManualBranchAction(branch) };
+    return { ok: false, status: DEPART_STATUS.ERROR, detail: (res && res.reason) || 'הניווט לסניף נכשל', action: navFailAction(departManualBranchAction(branch)) };
   }
   const how = res.method === 'url' ? 'מעבר לדף המוסדות (אין עץ בדף הזה; משם העץ)' : res.method === 'tree' ? 'עץ הסניפים (טעינת דף)' : (res.method || '?');
   log(`[ניווט] → סניף ${branch} · ${how}`);
@@ -814,7 +814,7 @@ async function departEnsureBranch(task) {
     if (p.kind === 'institute' && p.branch === branch) { log('[ניווט] הדף התעדכן בלי טעינה מלאה - ממשיכים במקום'); return { ok: true }; }
     await sleep(150);
   }
-  return { ok: false, status: DEPART_STATUS.ERROR, detail: `הניווט לסניף ${branch} לא הביא טעינת דף תוך ${Math.round(DEPART_NAV_WAIT_MS / 1000)} שניות`, action: departManualBranchAction(branch) };
+  return { ok: false, status: DEPART_STATUS.ERROR, detail: `הניווט לסניף ${branch} לא הביא טעינת דף תוך ${Math.round(DEPART_NAV_WAIT_MS / 1000)} שניות`, action: navFailAction(departManualBranchAction(branch)) };
 }
 
 // ═══ התור ═══════════════════════════════════════════════════════════════════
@@ -991,7 +991,7 @@ export async function departResumeIfPending(opts) {
   if (landings > DEPART_MAX_LANDINGS) {
     const stuck = DEPART_S.queue[DEPART_S.curIdx];
     log(`⚠️ תלמיד ${maskId(stuck.identity)}: ${landings} טעינות דף בלי סיום - מדלגים`);
-    departRecordResult(makeDepartResult(stuck, DEPART_STATUS.SKIPPED, `לולאת ניווט: ${landings} טעינות דף ללא התקדמות`, departManualBranchAction(stuck.branch)), DEPART_S.curIdx);
+    departRecordResult(makeDepartResult(stuck, DEPART_STATUS.SKIPPED, `לולאת ניווט: ${landings} טעינות דף ללא התקדמות`, navFailAction(departManualBranchAction(stuck.branch))), DEPART_S.curIdx);
     if (DEPART_S.curIdx >= DEPART_S.queue.length) { departFinishRun(); return false; }
   }
 

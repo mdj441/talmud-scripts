@@ -273,6 +273,31 @@ describe('עזיבת תלמידים - סביבת דמה', () => {
     } finally { await context.close(); }
   });
 
+  test('8 (#6) הלחיצה בעץ נבלעת בדף לא מוכר (כמו ביומן 10.11.2026) → שתי שורות "שגיאה" עם "ייתכן שלשונית אחרת", והאצווה מסתיימת', async () => {
+    const { context, page } = await session({ treeHijacked: true });
+    try {
+      const run = await runDepart(page, `16${T}012345678\n16${T}999999998`, { startUrl: URLS.other() });
+      assert.deepEqual(run.results.map((r) => r.status), ['שגיאה', 'שגיאה'], run.log);
+      const actions = await page.$$eval('#tt-depart-results tr.tt-act', (els) => els.map((e) => e.textContent.trim()));
+      assert.equal(actions.length, 2);
+      for (const a of actions) assert.match(a, /ייתכן שלשונית אחרת של תלמו"ד פעילה באותה כניסה\. סגור אותה והרץ שוב/);
+      assert.match(run.log, /\/Reports\/ReportResult\.aspx/, 'היומן אומר איזה דף התקבל: ' + run.log);
+    } finally { await context.close(); }
+  });
+
+  test('9 (#6) הלחיצה בעץ נענית בדף לא מוכר → "הריצה נקטעה" עם ההסבר', async () => {
+    const { context, page } = await session({ treeHijacked: true });
+    try {
+      await page.goto(URLS.institute(99900));
+      await waitForPanel(page, SEL);
+      await page.click(SEL.tab);
+      await fillPasteBox(page, SEL.input, `16${T}012345678`);
+      await page.click(SEL.start);
+      await page.waitForSelector('#tt-depart-stale:not([hidden])', { timeout: 15000 });
+      assert.match(await page.textContent('#tt-depart-stale'), /ייתכן שלשונית אחרת של תלמו"ד פעילה באותה כניסה/);
+    } finally { await context.close(); }
+  });
+
   test('7 (4.0.2) תור עזיבה + דף ההודעות → תיבת "הריצה נקטעה"; סרגל-השלבים "ריצה (מושהית)"; "בטל" מחזיר ל"הכנה"', async () => {
     const { context, page } = await session();
     try {

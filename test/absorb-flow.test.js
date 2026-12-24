@@ -241,6 +241,36 @@ test('absorbIsBusy (ממצא ב-7): אחרי ניווט מלא ו-beforeunload (
   } finally { restore(); }
 });
 
+// ─── #5: "אשר מעבר סוג לימוד" נקבע בהתחלת הריצה, שורד טעינת-דף, ונפרד מ"אשר המשך" ──
+test('#5 האישור למעבר סוג לימוד נשמר עם המצב, בנפרד מ"אשר המשך", ומתאפס בריצה הבאה', async () => {
+  await withStorages(async () => {
+    const approve = { getContinueSameInstitute: () => true, getContinueOtherInstitute: () => false };
+    let during = null;
+    absorbSetHooks(Object.assign({ onStart: () => { during = loadAbsorbState(); } }, approve));
+    await absorbStartRun([]);
+    assert.deepEqual([during.continueSameInstitute, during.continueOtherInstitute], [true, false]);
+    absorbSetHooks({ onStart: () => { during = loadAbsorbState(); }, getContinueOtherInstitute: () => true });
+    await absorbStartRun([]);
+    assert.deepEqual([during.continueSameInstitute, during.continueOtherInstitute], [false, true], '"אשר המשך" לא מאשר גם מעבר סוג לימוד');
+  });
+});
+
+// ─── #6: הניווט לסניף נכשל בדף לא מוכר ──
+test('#6 קליטה: הניווט נכשל בדף "other" → "ייתכן שלשונית אחרת"; בדף סוג-לימוד → ההוראה הרגילה', async () => {
+  const badTree = ["javascript:void('\\16')"]; // קישור הסניף קיים אך לא ניתן ללחיצה: כשל ניווט מיידי
+  const task16 = { line: 2, branch: '16', studyType: '600', idType: 'tz', identity: '034567890' };
+  const run = (url) => withStorages(() => withStudyTypePage({ gridRows: [], countText: '', url, tree: badTree }, async () => {
+    let results = null;
+    absorbSetHooks({ onDone: (r) => { results = r; } });
+    await absorbStartRun([task16]);
+    return results[0];
+  }));
+  const other = await run(`${SITE}/Reports/ReportResult.aspx`);
+  assert.equal(other.status, ABSORB_STATUS.ERROR);
+  assert.match(other.action, /ייתכן שלשונית אחרת של תלמו"ד פעילה באותה כניסה\. סגור אותה והרץ שוב/);
+  assert.doesNotMatch((await run(ST_00_600_URL)).action, /לשונית אחרת/);
+});
+
 // ─── ממצא ב-9: "אישור" שטען מחדש את אותו דף: "נמצא ברשימה" עם pendingConfirm תואם → "נקלט", לא "כבר קיים" ──
 test('saveAbsorbState (ממצא ב-9): pendingConfirm נשמר עם המצב ומתאפס ב-absorbResetRun', async () => {
   await withStorages(() => {
@@ -262,6 +292,26 @@ test('זרימה (ממצא ב-9): המשך אחרי טעינה עם pendingConfi
   assert.equal(loadAbsorbState(), null, 'התור נוקה בסיום');
   const plain = await resumeOne(TASK_00, {}, page);
   assert.equal(plain.results[0].status, ABSORB_STATUS.EXISTS);
+});
+
+test('#5 "המשך" נלחץ ואז הדף נטען מחדש: תוצאה שאינה "נקלט" (גם "נעצר") מזהירה שהלימודים הקודמים אולי הסתיימו; "נקלט" לא', async () => {
+  const extra = { pendingConfirm: { idx: 0, identity: '012345678', endedPrevious: true } };
+  const countText = 'נמצאו 1 רשומות בהתאם לקריטריון החיפוש';
+  const shifted = [['', '1', 'תעודת זהות', 'ראובן', '012345678', 'כהן']];
+  const bad = (await resumeOne(TASK_00, extra, { gridRows: shifted, countText })).results[0];
+  assert.equal(bad.status, ABSORB_STATUS.VERIFY);
+  assert.match(bad.action, /ייתכן שהלימודים הקודמים .*כבר הסתיימו/);
+  const ok = (await resumeOne(TASK_00, extra, { gridRows: GRID_WITH, countText })).results[0];
+  assert.deepEqual([ok.status, ok.action], [ABSORB_STATUS.OK, '']);
+  await withStorages(async () => {
+    globalThis.sessionStorage.setItem('talmud.absorb.queue', JSON.stringify(Object.assign({ queue: [TASK_00, TASK], results: [], curIdx: 0, startedAt: new Date().toISOString() }, extra)));
+    globalThis.sessionStorage.setItem('talmud.absorb.stop', '1');
+    let out = null;
+    absorbSetHooks({ onDone: (r) => { out = r; } });
+    await absorbResumeIfPending();
+    assert.match(out[0].action, /ייתכן שהלימודים הקודמים/);
+    assert.doesNotMatch(out[1].action, /ייתכן שהלימודים הקודמים/, 'רק השורה שאושרה');
+  });
 });
 
 // ─── ממצא ב-3: ספירה 1+ אך לא נקראו מזהים → "לאמת ידנית", לא לחיצה על "קליטה" ─────────────

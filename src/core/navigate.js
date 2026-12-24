@@ -147,6 +147,20 @@ export function getPage() {
   return { kind: 'other', branch: null, branchSource: null, studyType: null, url };
 }
 
+// #6: ביומן מ-10.11.2026 לחיצות בעץ נבלעו בדף לא מוכר ('other') בזמן שלשונית אחרת הורידה דוחות באותה כניסה. ה-session של
+// השרת משותף ללשוניות, ולכן זו השערה סבירה, לא הוכחה: הנוסח הוא "ייתכן". משותף לקליטה, לעזיבה ולדיווח.
+export const OTHER_TAB_HINT = 'ייתכן שלשונית אחרת של תלמו"ד פעילה באותה כניסה';
+export const OTHER_TAB_PAUSED_HINT = `אם לא עברת לדף הזה בעצמך, ${OTHER_TAB_HINT}: סגור אותה לפני "המשך".`;
+
+// "מה לעשות" אחרי ניווט שנכשל: בדף לא מוכר קודם ההסבר הזה, ואחריו ההוראה הרגילה. היומן מתעד איזה דף התקבל (בלי query).
+export function navFailAction(action) {
+  const page = getPage();
+  if (page.kind !== 'other') return action;
+  const path = String(page.url || '').replace(/^https?:\/\/[^/]+/i, '').replace(/[?#].*$/, '');
+  log(`[ניווט] הדף ${path || '?'} אינו דף מוסד: ${OTHER_TAB_HINT}`);
+  return `${OTHER_TAB_HINT}. סגור אותה והרץ שוב. אם זה חוזר: ${action}`;
+}
+
 // ─── גריד "סוגי לימוד למוסד" (gvStudyType) ──────────────────────────────────
 
 // ממצא ב-8: שורת-נתונים בגריד = tr עם onclick של selectedRowStudyType. שורות הפייג'ר (טבלה מקוננת

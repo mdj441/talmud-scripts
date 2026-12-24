@@ -189,6 +189,211 @@ describe('קליטת תלמידים — סביבת דמה', () => {
     } finally { await context.close(); }
   });
 
+  // #5: תלמיד שפעיל בסוג לימוד אחר באותו מוסד (700), ונקלט ל-600. "המשך" מסיים לו את הרישום הקודם.
+  const SAME = { enrolled: { 10004: [LEFT_ROW('012345678', '')] } };
+  const sameState = async (page) => {
+    const db = await readMockDb(page);
+    const active = (stId) => (db.enrolled[stId] || []).filter((s) => s.id === '012345678' && !s.left).length;
+    return { old: active('10004'), now: active('10002'), pressed: (db.log || []).some((l) => /continue 012345678/.test(l)) };
+  };
+
+  test('#5 "רשום כבר במוסד זה": כבוי כברירת-מחדל, "אשר המשך" לא מאשר → "נחסם" והרישום הקודם נשאר; הכפתור מאשר ומריץ שוב → "נקלט"', async () => {
+    const { context, page } = await session(SAME);
+    try {
+      const run = await runAbsorb(page, `00${T}600${T}012345678\n00${T}600${T}034567890`, { startUrl: URLS.institute(99900) });
+      assert.deepEqual(run.results.map((r) => r.status), ['נחסם: רשום כבר במוסד זה', 'נקלט'], run.log);
+      assert.equal(await page.isChecked('#tt-absorb-continue-other'), true, '"אשר המשך" היה מסומן');
+      assert.match(run.results[0].action, /הלימודים הקודמים.*יסתיימו/);
+      assert.match(run.results[0].action, /סמן "אשר מעבר סוג לימוד"/);
+      assert.deepEqual(await sameState(page), { old: 1, now: 0, pressed: false });
+      assert.equal(await page.$eval('#tt-absorb-continue-rerun', (b) => b.hidden), true, 'הכפתור של מוסד אחר לא מוצג');
+      await page.click('#tt-absorb-same-rerun');
+      assert.match(await page.textContent('#tt-absorb-same-rerun'), /לחץ שוב.*יסתיימו/, 'לחיצה ראשונה רק דורכת ואומרת מה יקרה');
+      assert.equal((await sameState(page)).pressed, false);
+      await page.click('#tt-absorb-same-rerun');
+      await waitForRunDone(page);
+      const again = await readResults(page);
+      assert.deepEqual(again.map((r) => [r.identity, r.status]), [['012345678', 'נקלט']], await readLog(page));
+      assert.deepEqual(await sameState(page), { old: 0, now: 1, pressed: true });
+      assert.equal(await page.isChecked('#tt-absorb-continue-same'), false, 'האישור תקף לריצה אחת');
+    } finally { await context.close(); }
+  });
+
+  test('#5 "אשר מעבר סוג לימוד" מסומן → "נקלט" ומה שהאתר ענה ביומן; הוא לא מאשר מעבר ממוסד אחר', async () => {
+    const { context, page } = await session(SAME);
+    try {
+      const run = await runAbsorb(page, `00${T}600${T}012345678\n00${T}600${T}056789012`, { startUrl: URLS.institute(99900), approveSame: true, continueOther: false });
+      assert.deepEqual(run.results.map((r) => r.status), ['נקלט', 'נחסם: רשום במוסד אחר'], run.log);
+      assert.match(run.log, /\[הודעה\] אחרי המשך: הצלחה מעבר תלמיד הצליח/);
+      assert.deepEqual(await sameState(page), { old: 0, now: 1, pressed: true });
+    } finally { await context.close(); }
+  });
+
+  test('#5 אותו תלמיד פעמיים ברשימה (בוקר ואחה"צ) → האישור לא מסיים את הרישום שהריצה הזו עצמה יצרה', async () => {
+    const { context, page } = await session();
+    try {
+      const run = await runAbsorb(page, `00${T}700${T}034567890\n00${T}720${T}034567890`, { startUrl: URLS.institute(99900), approveSame: true });
+      assert.deepEqual(run.results.map((r) => r.status), ['נקלט', 'נחסם: רשום כבר במוסד זה'], run.log);
+      assert.match(run.results[1].action, /מופיע ברשימה גם בסוג לימוד 700/);
+      const db = await readMockDb(page);
+      assert.deepEqual(db.enrolled['10004'].map((s) => s.left || ''), [''], 'הרישום הראשון נשאר פעיל');
+    } finally { await context.close(); }
+  });
+
+  test('#5 פעיל ב-700 ומופיע ברשימה ב-600 וגם ב-700: בשני הסדרים, עם אישור ובלעדיו, הרישום ב-700 נשמר, והכפתור לא מציע לאשר', async () => {
+    for (const [first, second, approveSame] of [['600', '700', true], ['700', '600', true], ['600', '700', false]]) {
+      const { context, page } = await session(SAME);
+      try {
+        const run = await runAbsorb(page, `00${T}${first}${T}012345678\n00${T}${second}${T}012345678`, { startUrl: URLS.institute(99900), approveSame });
+        const by = Object.fromEntries(run.results.map((r) => [r.studyType, r]));
+        assert.deepEqual([by['600'].status, by['700'].status], ['נחסם: רשום כבר במוסד זה', 'כבר קיים'], run.log);
+        assert.match(by['600'].action, /מופיע ברשימה גם בסוג לימוד 700/);
+        assert.deepEqual(await sameState(page), { old: 1, now: 0, pressed: false });
+        assert.equal(await page.$eval('#tt-absorb-same-rerun', (b) => b.hidden), true, 'הכפתור היה מסיים את הרישום שהרשימה מבקשת');
+      } finally { await context.close(); }
+    }
+  });
+
+  // #5: גם שורה שלא רצה (אדומה, או מוסתרת בסינון) אומרת שהתלמיד מופיע פעמיים. 123456782: ספרת ביקורת תקינה, כדי שהשורה תהיה "מוכנה".
+  const TWICE = { enrolled: { 10004: [LEFT_ROW('123456782', '')] } };
+  const active700 = async (page) => ((await readMockDb(page)).enrolled['10004'] || []).filter((s) => s.id === '123456782' && !s.left).length;
+  for (const [name, rows, filter, clicks, why] of [
+    ['אדומה (חסר סוג לימוד), אחרי לחיצה שנייה', [['600'], ['']], null, 2, /בשורה בלי סוג לימוד/],
+    ['אדומה ומוסתרת בסינון "מוכנות", בלחיצה אחת', [['600'], ['']], 'ready', 1, /בשורה בלי סוג לימוד/],
+    ['תקינה ומוסתרת בסינון "אזהרות"', [['600'], ['700'], ['600']], 'warn', 1, /גם בסוג לימוד 700/],
+  ]) {
+    test(`#5 השורה השנייה של התלמיד לא רצה: ${name} → האישור לא מסיים את הרישום הקיים`, async () => {
+      const { context, page } = await session(TWICE);
+      try {
+        await page.goto(URLS.institute(99900));
+        await waitForPanel(page);
+        await page.check('#tt-absorb-continue-same');
+        await fillPasteBox(page, ABSORB_SEL.input, rows.map(([st]) => `00${T}${st}${T}123456782`).join('\n'));
+        if (filter) await page.click(`button[data-filter="${filter}"]:visible`);
+        for (let i = 0; i < clicks; i++) await page.click(ABSORB_SEL.start);
+        await waitForRunDone(page);
+        const results = await readResults(page);
+        assert.deepEqual(results.map((r) => [r.studyType, r.status]), [['600', 'נחסם: רשום כבר במוסד זה']], await readLog(page));
+        assert.match(results[0].action, why);
+        assert.equal(await active700(page), 1, 'הרישום הקיים נשאר פעיל');
+      } finally { await context.close(); }
+    });
+  }
+
+  test('#5 הרצה חוזרת אחרי "נחסם": ההגנה זוכרת את השורה השנייה, גם אחרי טעינת דף; "רשימה חדשה" עם שורה אחת מאפשרת לאשר', async () => {
+    const { context, page } = await session(TWICE);
+    try {
+      await runAbsorb(page, `00${T}600${T}123456782\n00${T}700${T}123456782`, { startUrl: URLS.institute(99900), approveSame: true });
+      for (const reload of [false, true]) {
+        await page.click('#tt-absorb-keep-attention');
+        if (reload) { await page.reload(); await waitForPanel(page); await page.waitForSelector(`${ABSORB_SEL.start}:visible`); }
+        await page.check('#tt-absorb-continue-same');
+        await page.click(ABSORB_SEL.start);
+        await waitForRunDone(page);
+        const [r] = await readResults(page);
+        assert.equal(r.status, 'נחסם: רשום כבר במוסד זה', await readLog(page));
+        assert.match(r.action, /גם בסוג לימוד 700/, 'ההסבר נשאר גם בהרצה החוזרת');
+        assert.match(r.action, /"רשימה חדשה"/);
+        assert.equal(await active700(page), 1);
+      }
+      for (let i = 0; i < 2; i++) await page.click('#tt-absorb-new-run'); // לחיצה שנייה מאשרת
+      const run = await runAbsorb(page, `00${T}600${T}123456782`, { approveSame: true });
+      assert.deepEqual(run.results.map((r) => r.status), ['נקלט'], run.log);
+      assert.equal(await active700(page), 0, 'אחרי החלטה מפורשת המעבר מתבצע');
+    } finally { await context.close(); }
+  });
+
+  test('#5 תלמיד שהוכנס פעם אחת, וסוג הלימוד שלו תוקן ב"תקן והרץ שוב" → לא נחשב כפול, והאישור עובד', async () => {
+    const { context, page } = await session(TWICE);
+    try {
+      await runAbsorb(page, `00${T}600${T}123456782`, { startUrl: URLS.institute(99900) });
+      await page.click('#tt-absorb-keep-attention');
+      await page.fill('input[data-k="studyType"]:visible, select[data-k="studyType"]:visible', '720').catch(() => page.selectOption('select[data-k="studyType"]:visible', '720'));
+      await page.check('#tt-absorb-continue-same');
+      await page.click(ABSORB_SEL.start);
+      await waitForRunDone(page);
+      assert.deepEqual((await readResults(page)).map((r) => [r.studyType, r.status]), [['720', 'נקלט']], await readLog(page));
+    } finally { await context.close(); }
+  });
+
+  test('#5 השורה הראשונה של התלמיד נקלטה אך לא אומתה → השנייה לא מסיימת אותה', async () => {
+    const { context, page } = await session(SAME);
+    try {
+      const first = Object.assign(queueTask('00', '700', '012345678'), { status: 'לבדוק ברשימה', detail: '', action: '' });
+      await seedStorage(page, { session: { 'talmud.absorb.queue': { queue: [queueTask('00', '700', '012345678'), queueTask('00', '600', '012345678', { line: 3 })], results: [first], curIdx: 1, continueSameInstitute: true, startedAt: new Date().toISOString() } } });
+      await page.goto(URLS.institute(99900));
+      await waitForRunDone(page);
+      assert.equal((await readResults(page))[1].status, 'נחסם: רשום כבר במוסד זה', await readLog(page));
+      assert.deepEqual(await sameState(page), { old: 1, now: 0, pressed: false });
+    } finally { await context.close(); }
+  });
+
+  test('#5 "המשך" נלחץ ואז נטען דף זר → התיבה אומרת זאת, ו"בטל את השאר" מציג תוצאות עם האזהרה', async () => {
+    const { context, page } = await session();
+    try {
+      await seedStorage(page, { session: { 'talmud.absorb.queue': { queue: [queueTask('00', '600', '012345678'), queueTask('00', '600', '034567890', { line: 3 })], results: [], curIdx: 0, continueSameInstitute: true, pendingConfirm: { idx: 0, identity: '012345678', endedPrevious: true }, startedAt: new Date().toISOString() } } });
+      await page.goto(URLS.messages());
+      await page.waitForSelector('#tt-absorb-stale:not([hidden])', { timeout: 10000 });
+      assert.match(await page.textContent('#tt-absorb-stale'), /ייתכן שהלימודים הקודמים של תלמיד אחד כבר הסתיימו/);
+      await page.click('#tt-absorb-stale-clear');
+      await waitForRunDone(page);
+      const res = await readResults(page);
+      assert.deepEqual(res.map((r) => r.status), ['נעצר', 'נעצר']);
+      assert.match(res[0].action, /ייתכן שהלימודים הקודמים .*כבר הסתיימו/);
+      assert.doesNotMatch(res[1].action, /הלימודים הקודמים/);
+      assert.equal(await page.evaluate(() => sessionStorage.getItem('talmud.absorb.queue')), null);
+    } finally { await context.close(); }
+  });
+
+  test('#5 אחרי "המשך" הופיעה אזהרת "מוסד אחר" כש"אשר המשך" כבר מסומן → ההוראה לא אומרת לסמן אותו', async () => {
+    const text = 'אזהרה תלמיד זה רשום כבר במוסד אחר. האם אתה בטוח?';
+    const { context, page } = await session(Object.assign({ sameTransferLost: ['012345678'], afterSameContinue: { text, buttons: ['continue', 'no'] } }, SAME));
+    try {
+      const run = await runAbsorb(page, `00${T}600${T}012345678`, { startUrl: URLS.institute(99900), approveSame: true });
+      assert.equal(run.results[0].status, 'נחסם: רשום במוסד אחר', run.log);
+      assert.doesNotMatch(run.results[0].action, /סמן "אשר המשך"/);
+    } finally { await context.close(); }
+  });
+
+  test('#5 נוסח לא מוכר (או בלי הודעה) אחרי "המשך" → הרשימה קובעת: שורה פעילה = "נקלט"', async () => {
+    for (const msg of [{ text: 'התלמיד הועבר לסוג לימוד 600', buttons: ['continue'] }, null]) {
+      const { context, page } = await session(Object.assign({ afterSameContinue: msg }, SAME));
+      try {
+        const run = await runAbsorb(page, `00${T}600${T}012345678`, { startUrl: URLS.institute(99900), approveSame: true });
+        assert.equal(run.results[0].status, 'נקלט', run.log);
+        assert.match(run.log, msg ? /אחרי המשך: התלמיד הועבר/ : /אחרי "המשך" לא הופיעה הודעה/);
+      } finally { await context.close(); }
+    }
+  });
+
+  test('#5 אחרי "המשך" אין שורה פעילה בסוג החדש → לא "נקלט", וההוראה מזהירה שהרישום הקודם אולי הסתיים', async () => {
+    for (const [msg, status] of [[undefined, /^לא נמצא ברשימה אחרי הקליטה$/], [{ text: 'האם לעדכן גם את תאריך הזכאות?', buttons: ['continue', 'no'] }, /^נחסם: האם לעדכן/]]) {
+      const { context, page } = await session(Object.assign({ sameTransferLost: ['012345678'] }, msg ? { afterSameContinue: msg } : {}, SAME));
+      try {
+        const run = await runAbsorb(page, `00${T}600${T}012345678`, { startUrl: URLS.institute(99900), approveSame: true });
+        assert.match(run.results[0].status, status, run.log);
+        assert.match(run.results[0].action, /ייתכן שהלימודים הקודמים .*כבר הסתיימו/);
+      } finally { await context.close(); }
+    }
+  });
+
+  test('#6 לחיצה בעץ נענית בדף לא מוכר → "הריצה נקטעה" עם ההסבר; "המשך" → "שגיאה" עם "ייתכן שלשונית אחרת", והאצווה מסתיימת', async () => {
+    const { context, page } = await session({ treeHijacked: true });
+    try {
+      await page.goto(URLS.institute(99900));
+      await waitForPanel(page);
+      await fillPasteBox(page, ABSORB_SEL.input, `16${T}600${T}034567890`);
+      await page.click(ABSORB_SEL.start);
+      await page.waitForSelector('#tt-absorb-stale:not([hidden])', { timeout: 15000 });
+      assert.match(await page.textContent('#tt-absorb-stale'), /ייתכן שלשונית אחרת של תלמו"ד פעילה באותה כניסה/);
+      await page.click('#tt-absorb-stale-go');
+      await waitForRunDone(page);
+      const [r] = await readResults(page);
+      assert.equal(r.status, 'שגיאה', await readLog(page));
+      assert.match(r.action, /ייתכן שלשונית אחרת של תלמו"ד פעילה באותה כניסה\. סגור אותה והרץ שוב/);
+    } finally { await context.close(); }
+  });
+
   test('9d דרכון + ארץ לסניף אחר (16) מדף מוסד 00 → "נקלט"; העץ מנווט בלי לשנות את הכתובת (F2)', async () => {
     const { context, page } = await session();
     try {
@@ -305,7 +510,7 @@ describe('קליטת תלמידים — סביבת דמה', () => {
         `05${T}600${T}089012345${T}דוד${T}לוי${T}01/01/1985`,
         `00${T}300${T}012345678`,
       ].join('\n');
-      const run = await runAbsorb(page, input, { startUrl: URLS.studyType(10002, 99900), timeoutMs: 150000 });
+      const run = await runAbsorb(page, input, { startUrl: URLS.studyType(10002, 99900), timeoutMs: 150000, approveSame: true }); // השורה הרביעית: מעבר סוג לימוד באותו מוסד; האישור שורד טעינות-דף
       assert.equal(run.results.length, 4, run.log);
       assert.deepEqual(run.results.map((r) => r.status), ['נקלט', 'נקלט', 'נקלט (תלמיד חדש)', 'נקלט'], run.log);
     } finally { await context.close(); }
