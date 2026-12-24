@@ -34,6 +34,8 @@ export const S = {
   // סבב רטוב 31.10.2026: בעל-המערכת סימן בפאנל "אשר המשך": על אזהרת "תלמיד זה רשום כבר במוסד אחר"
   // לוחצים "המשך" (מעבר בין מוסדות). נקבע בהתחלת הריצה ונשמר עם המצב (הריצה שורדת טעינות-דף).
   continueOtherInstitute: false,
+  // #5: סומן "אשר מעבר סוג לימוד": על "רשום כבר במוסד זה" לוחצים "המשך", והלימודים הקודמים במוסד מסתיימים. נפרד מהקודם.
+  continueSameInstitute: false,
   generation: 0,
 };
 
@@ -90,6 +92,7 @@ export function saveAbsorbState(extra) {
     pendingSave: S.pendingSave || null,
     pendingConfirm: S.pendingConfirm || null,
     continueOtherInstitute: !!S.continueOtherInstitute,
+    continueSameInstitute: !!S.continueSameInstitute,
   };
   if (extra) Object.assign(state, extra);
   try { sessionStorage.setItem(QUEUE_KEY, JSON.stringify(state)); } catch (e) { log('[מצב] שמירה נכשלה: ' + (e && e.message)); }
@@ -160,4 +163,5 @@ export function absorbResetRun() {
   S.pendingSave = null;
   S.pendingConfirm = null;
   S.continueOtherInstitute = false;
+  S.continueSameInstitute = false;
 }

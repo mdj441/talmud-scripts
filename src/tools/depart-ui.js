@@ -6,7 +6,7 @@
 import { $el } from '../core/dom.js';
 import { log } from '../core/log.js';
 import { downloadCsv, copyTextToClipboard } from '../core/csv.js';
-import { readBranchesFromTree } from '../core/navigate.js';
+import { readBranchesFromTree, OTHER_TAB_PAUSED_HINT } from '../core/navigate.js';
 import {
   DEPART_REASONS, DEPART_DEFAULT_REASON, DEPART_STATUS, parseDepartInput, buildDepartTsv, buildDepartCsvRows,
   isDepartSuccess, departCanRerun, departStatusKey, departIsValidDate,
@@ -253,7 +253,7 @@ function departRenderStaleQueue(info) {
   const lastMs = Date.parse(info.lastAt || info.startedAt); // סבב רטוב 1.11: מהפעילות האחרונה, לא מתחילת הריצה
   const ageMin = Number.isNaN(lastMs) ? null : Math.round((Date.now() - lastMs) / 60000);
   const why = info.reason === 'foreign-page'
-    ? 'הדף הזה אינו חלק מהעזיבה, ולכן הכלי לא ממשיך לבד. "המשך" יעבור לדף המוסד של התלמיד הבא.'
+    ? `הדף הזה אינו חלק מהעזיבה, ולכן הכלי לא ממשיך לבד. "המשך" יעבור לדף המוסד של התלמיד הבא. ${OTHER_TAB_PAUSED_HINT}`
     : 'עבר זמן רב, ולכן הכלי לא ממשיך לבד.';
   setHtml(`${DEPART_P}-stale`, `<b>הריצה נקטעה</b> (למשל החיבור לאתר פג) אחרי ${esc(done)} מתוך ${esc(info.total || 0)} תלמידים${ageMin === null ? '' : `, לפני ${esc(ageMin)} דקות`}. ${esc(why)}
     ${buttonsRowHtml([

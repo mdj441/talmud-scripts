@@ -277,4 +277,18 @@ describe('דיווח חודשי: סביבת דמה', () => {
       assert.equal(await page.$eval('#tt-report-zone-out', (el) => el.hidden), true);
     } finally { await context.close(); }
   });
+
+  test('8. (#6) הלחיצה בעץ נענית בדף לא מוכר → "הריצה נקטעה" עם ההסבר; "המשך" → "שגיאה" עם "ייתכן שלשונית אחרת", והריצה מסתיימת', async () => {
+    const institutes = { 99900: { branch: '00', name: 'מוסד לדוגמה' }, 99916: { branch: '16', name: 'מוסד לדוגמה' } };
+    const { context, page } = await openSession(browser, { script, scenario: { treeHijacked: true, institutes } });
+    try {
+      await startReport(page, URLS.institute(99900));
+      await page.waitForSelector('#tt-report-stale:not([hidden])', { timeout: 30000 });
+      assert.match(await page.textContent('#tt-report-stale'), /ייתכן שלשונית אחרת של תלמו"ד פעילה באותה כניסה/);
+      await page.click('#tt-report-stale-go');
+      const done = await waitForReportDone(page);
+      assert.deepEqual((await readReportRows(page)).map((x) => [x.branch, x.status]), [['00', 'נשלח'], ['16', 'שגיאה']], await readLog(page));
+      assert.match(done.reportText, /ייתכן שלשונית אחרת של תלמו"ד פעילה באותה כניסה\. סגור אותה והרץ שוב/);
+    } finally { await context.close(); }
+  });
 });

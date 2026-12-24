@@ -10,12 +10,12 @@ import { log } from '../core/log.js';
 import { downloadCsv, copyTextToClipboard } from '../core/csv.js';
 import { COUNTRIES } from '../data/countries.js';
 import { detectIdType, resolveCountry, isValidIsraeliId, isIsraelCountry } from '../core/identity.js';
-import { readBranchesFromTree, gridToRows, gridStudyTypes } from '../core/navigate.js';
+import { readBranchesFromTree, gridToRows, gridStudyTypes, OTHER_TAB_PAUSED_HINT } from '../core/navigate.js';
 import { parseAbsorbInput, absorbTextToFieldRows, absorbFieldRowsToText, ABSORB_FIELD_ORDER } from './absorb-parse.js';
 import { loadXlsxFile } from './absorb-xlsx.js';
 import {
   ABSORB_TEMPLATE_HEADER, isAbsorbSuccess, absorbStatusKey, absorbResultKind, absorbSummarizeKinds,
-  absorbIsOtherInstituteBlock, absorbNormalizeId, buildResultsTsv, buildResultsCsvRows, absorbRowsNeedingAttention,
+  absorbIsOtherInstituteBlock, absorbIsSameInstituteBlock, absorbNormalizeId, buildResultsTsv, buildResultsCsvRows, absorbRowsNeedingAttention,
   absorbIsValidDate, absorbFieldsFromMessage,
 } from './absorb-report.js';
 
@@ -36,6 +36,7 @@ import { createGrid, gridSortRows } from '../ui/grid.js';
 
 const P = 'tt-absorb';
 const CONTINUE_KEY = 'tt.absorb.continueOther'; // '0' = בעל-המערכת ביטל את "אשר המשך" (ברירת-המחדל: מסומן, הכרעה ט)
+const SAME_RERUN_LABEL = 'אשר מעבר סוג לימוד והרץ שוב';
 const COUNTRY_NAMES = COUNTRIES.map((c) => c.he).sort((a, b) => a.localeCompare(b, 'he'));
 const COUNTRY_BY_VALUE = new Map(COUNTRIES.map((c) => [c.value, c.he]));
 // סוגי-לימוד מוכרים (מהאתר, סניף 00) לרשימת-הבחירה כשאין גריד סוגי-לימוד בדף
@@ -424,8 +425,13 @@ function displayedResults() {
   return list;
 }
 function continueChecked() { const el = $el(`${P}-continue-other`); return !!(el && el.checked); }
+// #5: "אשר מעבר סוג לימוד" מסיים רישום קיים, ולכן הוא תקף לריצה אחת, לא נזכר, וכבוי בכל טעינת דף.
+function sameChecked() { const el = $el(`${P}-continue-same`); return !!(el && el.checked); }
+function resetSame() { const el = $el(`${P}-continue-same`); if (el) el.checked = false; }
+let disarmSameRerun = () => {};
 
 function renderResults() {
+  disarmSameRerun(true); // הרשימה המוצגת משתנה: לחיצה ראשונה שכבר נלחצה לא תאשר רשימה אחרת
   const list = displayedResults();
   const cols = RESULT_COLUMNS.map((c) => Object.assign({}, c, { label: c.label + (resSort && resSort.key === c.key ? (resSort.dir === 'desc' ? ' ▼' : ' ▲') : '') }));
   setHtml(`${P}-results`, resultsTableHtml({ columns: cols, rows: list, classify, actionKey: 'action', sortable: true, emptyText: results.length ? 'אין תוצאות בסינון הזה' : '' }));
@@ -438,6 +444,10 @@ function renderResults() {
   const showContinue = blocked > 0 && !continueChecked() && !absorbIsBusy();
   show(`${P}-continue-rerun`, showContinue);
   if (showContinue) setText(`${P}-continue-rerun`, `סמן "אשר המשך" והרץ שוב ${plural(blocked, 'תלמיד אחד שנחסם', 'N תלמידים שנחסמו')}`);
+  const sameBlocked = list.filter(absorbIsSameInstituteBlock).length;
+  const showSame = sameBlocked > 0 && !sameChecked() && !absorbIsBusy();
+  show(`${P}-same-rerun`, showSame);
+  if (showSame) setText(`${P}-same-rerun`, `${SAME_RERUN_LABEL} ${plural(sameBlocked, 'תלמיד אחד שנחסם', 'N תלמידים שנחסמו')}`);
   for (const id of ['tsv', 'csv']) setDisabled(`${P}-${id}`, results.length === 0);
 }
 
@@ -480,7 +490,7 @@ function renderStaleQueue(info) {
   const lastMs = Date.parse(info.lastAt || info.startedAt); // סבב רטוב 1.11: מהפעילות האחרונה, לא מתחילת הריצה
   const ageMin = Number.isNaN(lastMs) ? null : Math.round((Date.now() - lastMs) / 60000);
   const why = info.reason === 'foreign-page'
-    ? 'הדף הזה אינו חלק מהקליטה, ולכן הכלי לא ממשיך לבד. "המשך" יעבור לדף סוג-הלימוד של התלמיד הבא.'
+    ? `הדף הזה אינו חלק מהקליטה, ולכן הכלי לא ממשיך לבד. "המשך" יעבור לדף סוג-הלימוד של התלמיד הבא. ${OTHER_TAB_PAUSED_HINT}`
     : 'עבר זמן רב, ולכן הכלי לא ממשיך לבד.';
   setHtml(`${P}-stale`, `<b>הריצה נקטעה</b> (למשל החיבור לאתר פג) אחרי ${esc(done)} מתוך ${esc(info.total || 0)} תלמידים${ageMin === null ? '' : `, לפני ${esc(ageMin)} דקות`}. ${esc(why)}
     ${buttonsRowHtml([
@@ -607,6 +617,7 @@ function backToResults() {
 // "קליטה חדשה": מנקה תוצאות וטבלה וחוזר להכנה
 function newRun() {
   results = [];
+  resetSame();
   resFilter = 'all';
   resSort = null;
   lastRunRows = [];
@@ -626,8 +637,19 @@ function newRun() {
 function continueAndRerun() {
   const cb = $el(`${P}-continue-other`);
   if (cb) { cb.checked = true; saveContinue(true); }
-  const blocked = displayedResults().filter(absorbIsOtherInstituteBlock);
-  if (!blocked.length) return;
+  rerunBlocked(absorbIsOtherInstituteBlock, 'אשר המשך');
+}
+// #5: אותו דבר ל"נחסם: רשום כבר במוסד זה", אחרי לחיצה שנייה (bindConfirmClick): האישור מסיים את הלימודים הקודמים.
+function approveSameAndRerun() {
+  const cb = $el(`${P}-continue-same`);
+  if (cb) cb.checked = true;
+  const started = rerunBlocked(absorbIsSameInstituteBlock, 'אשר מעבר סוג לימוד');
+  // הריצה כבר לקחה את האישור. אם היא לא התחילה (נעילה, תאריך שגוי), הסימון לא נשאר דלוק לרשימה אחרת
+  if (started) started.then(resetSame);
+}
+function rerunBlocked(isBlocked, optionName) {
+  const blocked = displayedResults().filter(isBlocked);
+  if (!blocked.length) return null;
   // ביקורת 2.11: השורה כפי שרצה (עם לידה וארץ לדרכון), אחרת מהתוצאה
   const prevByKey = new Map(lastRunRows.map((r) => [rowKey(r.fields), r]));
   grid.setRows(blocked.map((r) => {
@@ -637,8 +659,8 @@ function continueAndRerun() {
   grid.setNotes(null);
   setStage('fix');
   grid.render();
-  log(`[קלט] "אשר המשך" סומן; מריצים שוב ${blocked.length} שנחסמו`);
-  Promise.resolve().then(start).catch((e) => { log('[התחלה] ההרצה נכשלה: ' + (e && e.message)); setRunning(false); });
+  log(`[קלט] "${optionName}" סומן; מריצים שוב ${blocked.length} שנחסמו`);
+  return Promise.resolve().then(start).catch((e) => { log('[התחלה] ההרצה נכשלה: ' + (e && e.message)); setRunning(false); });
 }
 
 function saveContinue(on) { try { localStorage.setItem(CONTINUE_KEY, on ? '1' : '0'); } catch (e) { /* noop */ } }
@@ -715,6 +737,7 @@ function mount(container, panelUi, page) {
       <div class="tt-row tt-row-wrap">
         <label class="tt-field"><span class="tt-field-label">תאריך קליטה (ריק = היום)</span>${dateFieldHtml({ id: `${P}-start-date`, placeholder: todayDMY(), maxWidth: '130px' })}</label>
         <label class="tt-check" title="האתר מזהיר כשהתלמיד רשום במוסד אחר ומבקש אישור. מסומן: הכלי מאשר; לא מסומן: השורה מסומנת &quot;נחסם&quot; ואתה מחליט"><input type="checkbox" id="${P}-continue-other"${loadContinue() ? ' checked' : ''}> תלמיד שרשום במוסד אחר: אשר "המשך" (לימודיו שם יסתיימו היום)</label>
+        <label class="tt-check" title="האתר מזהיר כשהתלמיד רשום כבר במוסד הזה, למשל בסוג לימוד אחר. מסומן: הכלי מאשר, והלימודים הקודמים מסתיימים; לא מסומן: השורה מסומנת &quot;נחסם&quot; ואתה מחליט. תקף לריצה אחת"><input type="checkbox" id="${P}-continue-same"> תלמיד שרשום כבר במוסד הזה: אשר מעבר סוג לימוד (הלימודים הקודמים שלו כאן יסתיימו)</label>
       </div>
       <div class="tt-row tt-row-wrap">
         ${buttonHtml({ id: `${P}-start`, label: 'התחל קליטה', kind: 'primary' })}
@@ -728,6 +751,7 @@ function mount(container, panelUi, page) {
       <div class="tt-row tt-row-wrap tt-row-tight" id="${P}-out-actions">
         ${buttonHtml({ id: `${P}-keep-attention`, label: 'תקן והרץ שוב', kind: 'primary', size: 'small', disabled: true, title: 'פותח טבלה רק עם מי שדורש טיפול, כדי להשלים ולהתחיל שוב' })}
         ${buttonHtml({ id: `${P}-continue-rerun`, label: 'סמן "אשר המשך" והרץ שוב', kind: 'ghost', size: 'small', attrs: 'hidden' })}
+        ${buttonHtml({ id: `${P}-same-rerun`, label: SAME_RERUN_LABEL, kind: 'ghost', size: 'small', title: 'הלימודים הקודמים שלהם במוסד יסתיימו. לחיצה שנייה מאשרת', attrs: 'hidden' })}
         ${buttonHtml({ id: `${P}-tsv`, label: 'העתק תוצאות לאקסל', kind: 'ghost', size: 'small', disabled: true, title: 'מכיל מזהים מלאים: לא להדביק בצ\'אט או בדיווח-באג' })}
         ${buttonHtml({ id: `${P}-csv`, label: 'הורד קובץ', kind: 'ghost', size: 'small', disabled: true, title: 'קובץ CSV עם כל העמודות, כולל "פירוט". מכיל מזהים מלאים' })}
       </div>
@@ -751,6 +775,8 @@ function mount(container, panelUi, page) {
   $el(`${P}-csv`).addEventListener('click', exportCsv);
   $el(`${P}-keep-attention`).addEventListener('click', fixAndRerun);
   $el(`${P}-continue-rerun`).addEventListener('click', continueAndRerun);
+  $el(`${P}-continue-same`).addEventListener('change', renderResults);
+  disarmSameRerun = bindConfirmClick(`${P}-same-rerun`, { label: SAME_RERUN_LABEL, confirmLabel: 'לחץ שוב לאישור: הלימודים הקודמים יסתיימו', onConfirm: approveSameAndRerun, onDisarm: renderResults });
   // הכרעת 2.11: מה שמוחק טבלה או תוצאות דורש לחיצה שנייה
   const armNote = (what) => () => { if (stage !== 'results') ui.status(`${what} בלחיצה נוספת על הכפתור (6 שניות)`); };
   bindConfirmClick(`${P}-new-run`, { label: 'רשימה חדשה', confirmLabel: 'לחץ שוב לרשימה חדשה', onConfirm: newRun, onArm: armNote('הטבלה והתוצאות יימחקו'), onDisarm: () => grid.refresh() });
@@ -766,6 +792,7 @@ function mount(container, panelUi, page) {
   absorbSetHooks({
     getStartDate: startDate,
     getContinueOtherInstitute: continueChecked,
+    getContinueSameInstitute: sameChecked,
     onStart: (queue, idx) => { total = queue.length; ui.progress(idx, total); setRunText(plural(total, 'תלמיד אחד בריצה', 'N תלמידים בריצה')); setRunning(true); },
     onResume: (queue, res, idx) => {
       total = queue.length; results = res.slice(); renderResults(); ui.progress(idx, total);
@@ -792,6 +819,7 @@ function mount(container, panelUi, page) {
     onLocked: (msg) => { setRunning(false); ui.status(msg); setHtml(`${P}-stale`, esc(msg)); show(`${P}-stale`, true); ui.open(); }, // מקרה 22: תיבה צהובה, לא רק שורת-מצב
     onDone: (all, report) => {
       if (grid.filled().length) lastRunRows = grid.filled(); // אחרי טעינת-דף הטבלה נבנתה מהתור (onResume), עם כל השדות
+      resetSame();
       results = all.slice(); resFilter = 'all'; resSort = null; grid.setRows([]); grid.setNotes(null);
       renderResults(); renderReport(report); setRunning(false); setStage('results'); ui.progress(all.length, all.length);
       const c = absorbSummarizeKinds(results);

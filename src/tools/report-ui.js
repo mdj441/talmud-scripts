@@ -6,7 +6,7 @@
 import { $el } from '../core/dom.js';
 import { log } from '../core/log.js';
 import { copyTextToClipboard } from '../core/csv.js';
-import { readBranchesFromTree, institutesPageUrl } from '../core/navigate.js';
+import { readBranchesFromTree, institutesPageUrl, OTHER_TAB_PAUSED_HINT } from '../core/navigate.js';
 import { esc, buttonHtml, buttonsRowHtml, resultsTableHtml, zoneHtml, fitBoxHtml, bindConfirmClick, flash, setHtml, setText, show, setDisabled } from '../ui/widgets.js';
 import {
   REPORT_STATUS, reportSetHooks, reportStart, reportResumeIfPending, reportRequestStop, reportHasPendingRun,
@@ -60,7 +60,7 @@ function reportRenderStale(info) {
   reportUi.pause(info ? REPORT_STEPS.indexOf('ריצה') : null);
   if (!info) { show(`${RP}-stale`, false); setHtml(`${RP}-stale`, ''); reportApplyStage(); return; }
   const ageMin = info.lastAt ? Math.round((Date.now() - Number(info.lastAt)) / 60000) : null;
-  setHtml(`${RP}-stale`, `<b>הריצה נקטעה</b> (למשל החיבור לאתר פג) אחרי ${esc(info.curIdx)} מתוך ${esc(info.total)} סניפים${ageMin === null ? '' : `, לפני ${esc(ageMin)} דקות`}. הדף הזה אינו חלק מהדיווח, ולכן הכלי לא ממשיך לבד. "המשך" יעבור לדף המוסד של הסניף הבא.
+  setHtml(`${RP}-stale`, `<b>הריצה נקטעה</b> (למשל החיבור לאתר פג) אחרי ${esc(info.curIdx)} מתוך ${esc(info.total)} סניפים${ageMin === null ? '' : `, לפני ${esc(ageMin)} דקות`}. הדף הזה אינו חלק מהדיווח, ולכן הכלי לא ממשיך לבד. "המשך" יעבור לדף המוסד של הסניף הבא. ${esc(OTHER_TAB_PAUSED_HINT)}
     ${buttonsRowHtml([
       { id: `${RP}-stale-go`, label: 'המשך מהסניף הבא', kind: 'primary', size: 'small' },
       { id: `${RP}-stale-clear`, label: 'בטל את השאר', kind: 'danger', size: 'small' },

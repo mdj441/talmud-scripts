@@ -220,6 +220,17 @@
         if (D.findEnrolled(db, stId, id).some((s) => !D.hasLeft(s))) {
           return { kind: 'async', apply: () => { closeModal(); C.showMessage('התלמיד כבר קיים בסוג לימוד זה', ['ok']); D.log(db, `confirm ${id} → already enrolled`); } };
         }
+        // #5: פעיל בסוג לימוד אחר באותו מוסד: אזהרת "רשום כבר במוסד זה" (הנוסח מיומן אמיתי, 10.11.2026). "המשך" מסיים את הרישום הקודם.
+        const others = Object.keys(db.enrolled || {}).filter((other) => other !== String(stId) && (db.studyTypes[other] || {}).instituteId === st.instituteId
+          && D.findEnrolled(db, other, id).some((s) => !D.hasLeft(s)));
+        if (others.length) {
+          db.pendingSameTransfer = { id, idType, stId: String(stId), from: others, birth, accepted };
+          return { kind: 'async', apply: () => {
+            closeModal();
+            C.showMessage('אזהרה תלמיד זה רשום כבר במוסד זה. אם לתלמיד קיימים לימודים של בוקר, אחה"צ, שירות אזרחי או יום שלם - הם יסתיימו החל מרגע זה האם אתה בטוח שברצונך להמשיך ולרשום אותו במוסדך (הערה: שים לב כי דיווח שגוי גורר קיזוזים והפחתות תמיכה) ?', ['continue', 'no']);
+            D.log(db, `confirm ${id} → same institute`);
+          } };
+        }
         // "מוכר למערכת" = ברשימת המוכרים, או רשום בסוג-לימוד כלשהו (המערכת כבר מכירה אותו)
         let known = db.known && db.known[id];
         if (!known) {
@@ -250,6 +261,17 @@
     },
     onContinue() {
       D.log(db, 'user clicked המשך');
+      const same = db.pendingSameTransfer;
+      if (same) {
+        db.pendingSameTransfer = null;
+        let old = null;
+        for (const from of same.from) for (const s of D.findEnrolled(db, from, same.id)) if (!D.hasLeft(s)) { old = s; s.left = today; }
+        if (!(db.sameTransferLost || []).includes(same.id)) D.enroll(db, same.stId, { id: same.id, idType: same.idType, first: old.first, last: old.last, birth: old.birth || same.birth, accepted: same.accepted });
+        D.log(db, `continue ${same.id} → same institute, ${same.from.join(',')} ended`);
+        const msg = db.afterSameContinue;
+        if (msg) C.showMessage(msg.text, msg.buttons);
+        return;
+      }
       const t = db.pendingTransfer;
       if (!t) return;
       db.pendingTransfer = null;

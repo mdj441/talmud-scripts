@@ -1,0 +1,34 @@
+<!doctype html>
+<html lang="he" dir="rtl">
+<head>
+<meta charset="utf-8">
+<title>דוח - תלמו"ד (דמה)</title>
+<script src="/mock/shim.js"></script>
+<script src="/mock/db.js"></script>
+<script src="/mock/common.js"></script>
+</head>
+<body>
+<form id="aspnetForm" onsubmit="return false">
+<div id="mock-root"></div>
+</form>
+<script>
+(function () {
+  'use strict';
+  // #6: דף שאינו דף מוסד או סוג-לימוד ("other") אבל יש בו עץ-צד. עם db.treeHijacked לחיצות בעץ נבלעות כאן, כמו ביומן מ-10.11.2026.
+  const D = window.__mockDb, C = window.__mockCommon;
+  const db = D.load();
+  window.__mockLog = (m) => console.log('[mock-site] ' + m);
+  document.head.insertAdjacentHTML('beforeend', C.baseStyle());
+  document.getElementById('mock-root').innerHTML = C.treeHtml(db) + '<div class="page"><h1>תוצאות דוח</h1></div>' + C.messagePopupHtml();
+  C.wireMessageButtons();
+  window.__mock = {
+    components: {},
+    postback(target, arg) {
+      return C.handleMessagePostback(target) || C.handleTreePostback(db, target, arg, '/Institutes/InstitutesDetails.aspx') || { kind: 'none' };
+    },
+    afterPostback() { D.save(db); },
+  };
+})();
+</script>
+</body>
+</html>

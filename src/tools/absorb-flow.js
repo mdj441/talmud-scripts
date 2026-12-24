@@ -6,10 +6,10 @@
 import { $el, isVisible, sleep, waitFor } from '../core/dom.js';
 import { log, maskId, maskIdsInText } from '../core/log.js';
 import { padId9 } from '../core/identity.js';
-import { getPage, gotoStudyType, normalizeBranch, classifyUrl, NAV_POSTBACK_BUDGET_MS, STUDENT_RESERVE_MS, runBudgetMs } from '../core/navigate.js';
+import { getPage, gotoStudyType, navFailAction, normalizeBranch, classifyUrl, NAV_POSTBACK_BUDGET_MS, STUDENT_RESERVE_MS, runBudgetMs } from '../core/navigate.js';
 import { holdRunLock, dropRunLock } from '../core/lock.js';
 import {
-  ABSORB_STATUS, ABSORB_MAX_QUEUE_AGE_MS, makeAbsorbResult, analyzeGrid, absorbPrecheckDecision, absorbShortStatus, OTHER_INSTITUTE_RE,
+  ABSORB_STATUS, ABSORB_MAX_QUEUE_AGE_MS, makeAbsorbResult, analyzeGrid, absorbPrecheckDecision, absorbShortStatus, OTHER_INSTITUTE_RE, SAME_INSTITUTE_RE, isAbsorbSuccess,
   absorbShouldRecord, absorbQueueIsStale, buildRemainingReport, manualStudyTypeAction, absorbNormalizeId,
   absorbBranchSourceTrusted, absorbNavTimeoutIsNavigation, absorbUnreadableGridDetail,
   absorbQueueLastActivity, absorbResolveStartDate,
@@ -47,6 +47,8 @@ const SUPPORT_URL = 'https://github.com/mdj441/talmud-scripts/issues';
 const LOG_ACTION = `לחץ "העתק יומן" (ממוסך) וצרף אותו לדיווח בדף התמיכה של הכלי: ${SUPPORT_URL}`;
 const MANUAL_ABSORB_ACTION = 'לחץ "קליטה" בדף סוג-הלימוד, מלא את המספר (ולדרכון גם תאריך לידה וארץ) ולחץ "אישור"';
 const BLOCKED_OTHER_ACTION = 'התלמיד רשום במוסד אחר והאתר מבקש אישור. סמן "אשר המשך" ולחץ "תקן והרץ שוב", או קלוט ידנית באתר';
+const BLOCKED_SAME_ACTION = 'התלמיד רשום כבר במוסד הזה, והאתר מבקש אישור. אם תאשר, הלימודים הקודמים שלו במוסד יסתיימו. זה מה שצריך? סמן "אשר מעבר סוג לימוד" ולחץ "תקן והרץ שוב". הוא אמור להישאר רשום גם בסוג הקודם? אל תאשר, ובדוק באתר';
+const SAME_CONTINUED_NOTE = 'הכלי אישר לאתר "המשך", וייתכן שהלימודים הקודמים של התלמיד במוסד כבר הסתיימו: בדוק באתר היכן הוא רשום.';
 const BLOCKED_OTHER_SAVE_ACTION = 'האתר מבקש אישור "המשך" בשמירת התלמיד. הכלי לא מאשר לבד: פתח את דף התלמיד, קרא את ההודעה והחלט';
 function verifyListAction(code, branch) {
   return `פתח את רשימת התלמידים של סוג ${code} בסניף ${branch} וחפש את המספר. אם אינו שם, קלוט ידנית`;
@@ -64,10 +66,13 @@ function analyzeCurrentGrid(identity, search) {
   if (rows.length && departCol == null) log('[חיפוש] הכותרת "תאריך עזיבה" לא נמצאה ברשימה: קוראים לפי המיקום הרגיל');
   return analyzeGrid(rows, identity, absorbCountGate(search), { departCol });
 }
-// "נחסם" עם הודעת האתר: לאזהרת "רשום במוסד אחר" יש פתרון בלחיצה (אשר המשך); לכל חלונית אחרת, הוראה כללית.
+// "נחסם" עם הודעת האתר: ל"רשום במוסד אחר" ול"רשום כבר במוסד זה" (#5) יש פתרון בסימון אישור; לכל חלונית אחרת, הוראה כללית.
 function blockedResult(mk, text, generalAction) {
-  const other = OTHER_INSTITUTE_RE.test(String(text || ''));
-  return mk(absorbShortStatus(ABSORB_STATUS.BLOCKED, text), text, other ? BLOCKED_OTHER_ACTION : generalAction);
+  const t = String(text || '');
+  let action = generalAction;
+  if (OTHER_INSTITUTE_RE.test(t)) action = BLOCKED_OTHER_ACTION;
+  else if (SAME_INSTITUTE_RE.test(t) && !S.continueSameInstitute) action = BLOCKED_SAME_ACTION; // כבר מסומן ועדיין נחסם: "סמן" לא יעזור
+  return mk(absorbShortStatus(ABSORB_STATUS.BLOCKED, text), text, action);
 }
 function manualRowAction() {
   return `בצע את השורה הזו ידנית באתר (${MANUAL_ABSORB_ACTION}). אם זה חוזר, ${LOG_ACTION}`;
@@ -129,7 +134,7 @@ function armWatchdog(taskIdx) {
     } else {
       log(`[ניווט] לא הגיעה טעינת דף תוך ${Math.round(NAV_WATCHDOG_MS / 1000)} שניות: התלמיד מסומן ומדלגים`);
       if (task && absorbShouldRecord(S.lastRecordedIdx, taskIdx)) {
-        recordResult(makeAbsorbResult(task, ABSORB_STATUS.ERROR, 'הניווט לדף סוג-הלימוד לא הביא טעינת דף', manualStudyTypeAction(task.branch, task.studyType)), null, taskIdx);
+        recordResult(makeAbsorbResult(task, ABSORB_STATUS.ERROR, 'הניווט לדף סוג-הלימוד לא הביא טעינת דף', navFailAction(manualStudyTypeAction(task.branch, task.studyType))), null, taskIdx);
       }
       S.curIdx = Math.max(S.curIdx, taskIdx + 1);
       saveAbsorbState();
@@ -172,7 +177,7 @@ async function ensureStudyTypePage(task, gen) {
           : `סוג לימוד ${code} לא נמצא בסניף ${branch} (או מסומן "סגור"). בדוק בדף המוסד, בלשונית "סוגי לימוד למוסד". אם הוא שם, תקן את השורה ולחץ "תקן והרץ שוב"`,
       };
     }
-    return { ok: false, reason: (res && res.reason) || 'הניווט נכשל', action: manualStudyTypeAction(branch, code) };
+    return { ok: false, reason: (res && res.reason) || 'הניווט נכשל', action: navFailAction(manualStudyTypeAction(branch, code)) };
   }
   const how = res.method === 'url' ? 'מעבר לדף המוסדות (אין עץ בדף הזה; משם העץ והגריד)'
     : res.method === 'grid' ? 'גריד סוגי-הלימוד בדף המוסד'
@@ -500,7 +505,8 @@ export async function processStudent(task, gen) {
     if (!v.ok) return mk(ABSORB_STATUS.ERROR, 'ולידציה בחלון הקליטה: ' + (v.messages.join(' | ') || 'שדה לא תקין'), 'תקן בשורה את המספר, תאריך הלידה או הארץ לפי ההודעה, ולחץ "תקן והרץ שוב"');
 
     // "אישור" עלול לטעון דף תלמיד-חדש, או (ממצא ב-9) לטעון מחדש את אותו דף: מסמנים לפני.
-    S.pendingConfirm = { idx: myIdx, identity };
+    // ניסיון חוזר לא מוחק את הסימון שהרישום הקודם אולי הסתיים (#5)
+    S.pendingConfirm = { idx: myIdx, identity, endedPrevious: !!(justConfirmed && S.pendingConfirm.endedPrevious) };
     saveAbsorbState();
     beginNavigation();
     const confirmWait = absorbFireElement(confirmBtn, { startTimeoutMs: 3000, totalTimeoutMs: CONFIRM_BUDGET_MS });
@@ -517,9 +523,14 @@ export async function processStudent(task, gen) {
 
     // ── שלב 7: הודעה → מודאל → אימות ──
     await sleepCheckStop(300, gen);
-    const afterConfirm = await absorbAfterConfirmPopup(gen);
+    const earlier = S.results.find((r) => isAbsorbSuccess(r.status) && absorbNormalizeId(r.identity) === absorbNormalizeId(identity));
+    const afterConfirm = await absorbAfterConfirmPopup(gen, earlier);
     if (afterConfirm.pop) {
-      if (afterConfirm.blocked) return blockedResult(mk, afterConfirm.pop.text, 'האתר מבקש אישור "המשך". הכלי לא מאשר לבד: בצע את הקליטה ידנית באתר והחלט על ההודעה');
+      // אחרי "המשך" של #5 נוסח התשובה לא ידוע, ולכן הודעה לא מוכרת לא קובעת לבד: קודם בודקים ברשימה.
+      if (afterConfirm.blocked && earlier && S.continueSameInstitute && SAME_INSTITUTE_RE.test(afterConfirm.pop.text)) {
+        return blockedResult(mk, afterConfirm.pop.text, `התלמיד מופיע ברשימה גם בסוג לימוד ${earlier.studyType} (סניף ${earlier.branch}), ושם הוא רשום. אישור כאן היה מסיים את הרישום ההוא. החלט באיזה סוג לימוד הוא צריך להיות, או בדוק באתר אם אפשר לרשום אותו בשניהם`);
+      }
+      if (afterConfirm.blocked && !afterConfirm.endedPrevious) return blockedResult(mk, afterConfirm.pop.text, 'האתר מבקש אישור "המשך". הכלי לא מאשר לבד: בצע את הקליטה ידנית באתר והחלט על ההודעה');
       if (afterConfirm.pop.kind === 'error') return mk(absorbShortStatus(ABSORB_STATUS.ERROR, afterConfirm.pop.text), afterConfirm.pop.text, 'האתר דיווח על תקלה בקליטה. נסה שוב ("תקן והרץ שוב"), או ידנית באתר: "קליטה" בדף סוג-הלימוד, אותם פרטים, "אישור". אם גם ידנית נכשל, זו תקלה באתר (לפנות לתמיכה)');
       popupDetail = afterConfirm.pop.text;
     }
@@ -544,6 +555,7 @@ export async function processStudent(task, gen) {
       log(`◀ ברשימה שורה אחת עם מזהה אחר (${maskId(found.singleOther)}): לאמת ידנית`);
       return mk(ABSORB_STATUS.VERIFY, [popupDetail, `ברשימה שורה אחת עם מזהה אחר: ${found.singleOther}`].filter(Boolean).join(' | '), searchListAction(code, branch));
     }
+    if (afterConfirm.endedPrevious && afterConfirm.blocked) return blockedResult(mk, popupDetail, 'האתר ביקש אישור נוסף, והכלי לא מאשר אותו לבד. קרא את ההודעה, ואם צריך השלם את הקליטה ידנית');
     if (found.ended || found.leaving) {
       // #4: השורה הישנה הייתה ברשימה גם לפני הקליטה, ולכן אינה ראיה.
       log(`◀ לא אומת: ברשימה רק רישום קודם עם תאריך עזיבה ${found.departDate}`);
@@ -572,25 +584,40 @@ function continueOtherInstituteFromPanel() {
   try { return !!(S.hooks.getContinueOtherInstitute && S.hooks.getContinueOtherInstitute()); } catch (e) { return false; }
 }
 
+function continueSameInstituteFromPanel() {
+  try { return !!(S.hooks.getContinueSameInstitute && S.hooks.getContinueSameInstitute()); } catch (e) { return false; }
+}
+
 // ─── חלונית ההודעה אחרי "אישור" (סבב רטוב 31.10.2026) ────────────────────────
 // האתר מזהיר על תלמיד "רשום כבר במוסד אחר" ומבקש "המשך" (= מעבר בין מוסדות; לימודיו שם מסתיימים).
 // ברירת-המחדל נשארת: לא מאשרים לבד → "נחסם". רק כשבעל-המערכת סימן בפאנל "אשר המשך" בתחילת הריצה,
 // לוחצים "המשך", ממתינים ל-postback, וקוראים את ההודעה הבאה (באתר: "הצלחה מעבר תלמיד הצליח").
-// כל חלונית אחרת עם "המשך" (טקסט שונה) נשארת "נחסם" גם כשהאפשרות מסומנת.
-async function absorbAfterConfirmPopup(gen) {
+// #5: "רשום כבר במוסד זה" (מעבר סוג לימוד; הלימודים הקודמים כאן מסתיימים) מאושרת רק ב"אשר מעבר סוג לימוד", וכל אישור תקף
+// לאזהרה שלו בלבד. נוסח התשובה של האתר במקרה הזה לא ידוע: נרשם ביומן, והרשימה קובעת (endedPrevious).
+// כל חלונית אחרת עם "המשך" (טקסט שונה) נשארת "נחסם" גם כשהאפשרויות מסומנות.
+// alreadyInRun: תוצאה מוצלחת של אותו תלמיד בשורה קודמת בריצה הזו. אז "רשום כבר במוסד זה" הוא הרישום שהריצה עצמה אישרה, ולא מסיימים אותו.
+async function absorbAfterConfirmPopup(gen, alreadyInRun) {
   const pop = readMessagePopup();
   if (!pop) return { pop: null, blocked: false };
   const confirmKind = !!pop.hasContinue && pop.kind !== 'success';
-  if (!(confirmKind && S.continueOtherInstitute && OTHER_INSTITUTE_RE.test(pop.text))) {
+  const other = confirmKind && S.continueOtherInstitute && OTHER_INSTITUTE_RE.test(pop.text);
+  const same = confirmKind && S.continueSameInstitute && !alreadyInRun && SAME_INSTITUTE_RE.test(pop.text);
+  if (!other && !same) {
     return absorbReadAndHidePopup('אחרי אישור', gen);
   }
   log(`[הודעה] אחרי אישור: ${maskIdsInText(pop.text)} · סוג=${pop.kind} · כפתורים=[${(pop.buttons || []).join(', ')}]`);
-  log('[המשך] "אשר המשך" מסומן בפאנל: לוחצים "המשך" (מעבר בין מוסדות; לימודיו במוסד האחר מסתיימים)');
+  log(same ? '[המשך] "אשר מעבר סוג לימוד" מסומן בפאנל: לוחצים "המשך" (הלימודים הקודמים במוסד מסתיימים)'
+    : '[המשך] "אשר המשך" מסומן בפאנל: לוחצים "המשך" (מעבר בין מוסדות; לימודיו במוסד האחר מסתיימים)');
   const pressed = pressMessagePopupContinueAsync();
   if (!pressed.pressed) { log('[המשך] כפתור "המשך" לא נמצא: נשאר "נחסם"'); return { pop, blocked: true }; }
+  if (same && S.pendingConfirm) { S.pendingConfirm.endedPrevious = true; saveAbsorbState(); } // לפני ההמתנה: שורד timeout, "עצור" וטעינת דף
   if (pressed.wait) await pressed.wait;
   await sleepCheckStop(300, gen);
   const after = await absorbReadAndHidePopup('אחרי המשך', gen);
+  if (same) {
+    if (!after.pop) log('[המשך] אחרי "המשך" לא הופיעה הודעה: בודקים ברשימה');
+    return { pop: after.pop || pop, blocked: after.blocked, continued: true, endedPrevious: true };
+  }
   if (after.pop && after.pop.kind !== 'success') return { pop: after.pop, blocked: !!after.blocked };
   return { pop: after.pop || pop, blocked: false, continued: true };
 }
@@ -631,13 +658,21 @@ export async function processStudentSafe(task) {
   }
 }
 
+// #5: אחרי "המשך" על "רשום כבר במוסד זה" הרישום הקודם אולי כבר הסתיים. כל תוצאה של השורה שאינה הצלחה אומרת את זה (גם
+// אחרי timeout, "עצור" או טעינת דף), כדי שתלמיד לא יישאר בלי רישום בלי שיידעו.
+function noteEndedPrevious(result, idx) {
+  const p = S.pendingConfirm;
+  if (p && p.endedPrevious && p.idx === idx && !isAbsorbSuccess(result.status)) result.action = `${SAME_CONTINUED_NOTE} ${result.action}`;
+  return result;
+}
+
 // ─── התור ───────────────────────────────────────────────────────────────────
 function recordResult(result, gen, idx) {
   const at = typeof idx === 'number' ? idx : S.curIdx;
   if (absorbIsCancelled(gen)) { log('[תוצאה] ניסיון שבוטל ניסה לרשום תוצאה: מתעלמים'); return false; }
   if (!absorbShouldRecord(S.lastRecordedIdx, at)) { log(`[תוצאה] לשורה ${at + 1} כבר נרשמה תוצאה`); return false; }
   S.lastRecordedIdx = at;
-  S.results.push(result);
+  S.results.push(noteEndedPrevious(result, at));
   // סבב רטוב 1.11.2026: "נקלט" נרשם ביומן ב-◀, אבל "נחסם" / "שגיאה" / "לא נמצא" לא, ובקריאת היומן נראו כשורות בלי תוצאה.
   // "נקלט" כבר נרשם במקום שבו אומת; "נעצר" מסוכם בשורת ⛔ אחת (ולא שורה לכל תלמיד).
   if (!/^(נקלט|נעצר)/.test(String(result && result.status || ''))) log(`◀ ${result.status}`);
@@ -668,7 +703,7 @@ function absorbDropRunLock() {
 
 function fillRemaining(status, detail, action) {
   while (S.curIdx < S.queue.length) {
-    S.results.push(makeAbsorbResult(S.queue[S.curIdx], status, detail, action));
+    S.results.push(noteEndedPrevious(makeAbsorbResult(S.queue[S.curIdx], status, detail, action), S.curIdx));
     S.curIdx++;
   }
   S.lastRecordedIdx = S.curIdx - 1;
@@ -749,6 +784,8 @@ export async function absorbStartRun(tasks) {
   S.startedAt = new Date().toISOString();
   S.continueOtherInstitute = continueOtherInstituteFromPanel();
   if (S.continueOtherInstitute) log('[התחלה] "אשר המשך" מסומן: אזהרת "רשום כבר במוסד אחר" תאושר אוטומטית');
+  S.continueSameInstitute = continueSameInstituteFromPanel();
+  if (S.continueSameInstitute) log('[התחלה] "אשר מעבר סוג לימוד" מסומן: אזהרת "רשום כבר במוסד זה" תאושר בריצה הזו, והלימודים הקודמים יסתיימו');
   saveAbsorbState();
   return runQueue();
 }
@@ -808,6 +845,7 @@ export async function absorbResumeIfPending(opts) {
     S.curIdx = st.curIdx || 0;
     S.lastRecordedIdx = S.curIdx - 1;
     S.startedAt = st.startedAt || null;
+    S.pendingConfirm = st.pendingConfirm && typeof st.pendingConfirm === 'object' ? st.pendingConfirm : null;
     fillRemaining(ABSORB_STATUS.STOPPED, 'לא עובד (נעצר)', 'לא רץ. לחץ "תקן והרץ שוב" כדי להריץ את מי שנותר');
     finishRun();
     return false;
@@ -836,6 +874,7 @@ export async function absorbResumeIfPending(opts) {
   S.pendingConfirm = st.pendingConfirm && typeof st.pendingConfirm === 'object' && st.pendingConfirm.idx === S.curIdx ? st.pendingConfirm : null;
   if (S.pendingConfirm) log('[המשך] "אישור" נלחץ לפני הטעינה: אם התלמיד ברשימה, זה "נקלט"');
   S.continueOtherInstitute = !!st.continueOtherInstitute;
+  S.continueSameInstitute = !!st.continueSameInstitute;
   if (S.curIdx >= S.queue.length) { finishRun(); return false; }
 
   if (S.pendingSave && S.pendingSave.idx === S.curIdx) {
@@ -851,7 +890,7 @@ export async function absorbResumeIfPending(opts) {
   if (landings > ABSORB_MAX_LANDINGS) {
     const stuck = S.queue[S.curIdx];
     log(`⚠️ תלמיד ${maskId(stuck.identity)}: ${landings} טעינות דף בלי סיום; מדלגים`);
-    recordResult(makeAbsorbResult(stuck, ABSORB_STATUS.SKIPPED, `לולאת ניווט: ${landings} טעינות דף ללא התקדמות`, manualStudyTypeAction(stuck.branch, stuck.studyType)));
+    recordResult(makeAbsorbResult(stuck, ABSORB_STATUS.SKIPPED, `לולאת ניווט: ${landings} טעינות דף ללא התקדמות`, navFailAction(manualStudyTypeAction(stuck.branch, stuck.studyType))));
     if (S.curIdx >= S.queue.length) { finishRun(); return false; }
   }
 

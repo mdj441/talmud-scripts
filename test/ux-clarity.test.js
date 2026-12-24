@@ -3,7 +3,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { isValidIsraeliId, isIsraelCountry } from '../src/core/identity.js';
 import { parseAbsorbInput } from '../src/tools/absorb-parse.js';
-import { ABSORB_STATUS, absorbResultKind, absorbSummarizeKinds, absorbShortStatus, absorbIsOtherInstituteBlock, isAbsorbSuccess } from '../src/tools/absorb-report.js';
+import { ABSORB_STATUS, absorbResultKind, absorbSummarizeKinds, absorbShortStatus, absorbIsOtherInstituteBlock, absorbIsSameInstituteBlock, isAbsorbSuccess } from '../src/tools/absorb-report.js';
 import { absorbAutoIdType, absorbEffectiveIdType, absorbRowsToText, absorbValidateRows, absorbFriendlyError, absorbCanonicalCountry, ABSORB_STEPS } from '../src/tools/absorb-ui.js';
 import { stepClasses, stepsHtml, tagHtml, resultsTableHtml, zoneHtml, fitBoxHtml, bindConfirmClick } from '../src/ui/widgets.js';
 import { panelSide, otherSide, sideButtonLabel, initialTabFor, PANEL_WARNING, PANEL_CSS } from '../src/ui/panel.js';
@@ -87,6 +87,16 @@ test('absorbShortStatus: "רשום במוסד אחר" מקבל נוסח קבוע
 });
 
 // ─── סוג המזהה בטבלה (הכרעה ג) ─────────────────────────────────────────────
+test('#5 "רשום כבר במוסד זה": נוסח משלו, ולא מתערבב עם "רשום במוסד אחר"', () => {
+  const same = 'אזהרה תלמיד זה רשום כבר במוסד זה. אם לתלמיד קיימים לימודים של בוקר, אחה"צ, שירות אזרחי או יום שלם - הם יסתיימו';
+  const other = same.replace('במוסד זה', 'במוסד אחר');
+  assert.equal(absorbShortStatus(ABSORB_STATUS.BLOCKED, same), 'נחסם: רשום כבר במוסד זה');
+  const result = (detail) => ({ status: absorbShortStatus(ABSORB_STATUS.BLOCKED, detail), detail });
+  assert.deepEqual([absorbIsSameInstituteBlock(result(same)), absorbIsOtherInstituteBlock(result(same))], [true, false]);
+  assert.deepEqual([absorbIsSameInstituteBlock(result(other)), absorbIsOtherInstituteBlock(result(other))], [false, true]);
+  assert.equal(absorbIsSameInstituteBlock({ status: ABSORB_STATUS.OK, detail: same }), false, 'רק "נחסם"');
+});
+
 test('absorbAutoIdType: אותיות = דרכון; ספרות + ארץ (לא ישראל) = דרכון; אחרת ת.ז.; הבחירה הידנית גוברת', () => {
   assert.equal(absorbAutoIdType({ identifier: 'AB1234567' }), 'passport');
   assert.equal(absorbAutoIdType({ identifier: '777777777', country: 'ארצות הברית' }), 'passport');

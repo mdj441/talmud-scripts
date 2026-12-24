@@ -135,6 +135,36 @@ test('דיווח: בלי נעילה של אחר, reportStart בלי עץ מחז�
   });
 });
 
+// ─── #6: הניווט לסניף נכשל בדף לא מוכר: אותו הסבר בעזיבה ובדיווח, והאצווה מסתיימת ──
+test('#6 עזיבה ודיווח: הניווט נכשל בדף "other" → "ייתכן שלשונית אחרת"; בדף סוג-לימוד → ההוראה הרגילה', async () => {
+  // קישורי הסניפים קיימים בעץ אך לא ניתנים ללחיצה: כשל ניווט מיידי. ‏(00/16 בתבנית שהדיווח קורא ממנה סניפים)
+  const anchors = ['00', '16'].map((b) => ({ getAttribute: () => `javascript:void('x\\${b}')` }));
+  const at = async (path, fn) => {
+    const prev = { location: globalThis.location, document: globalThis.document };
+    globalThis.location = { href: `https://talmud.edu.gov.il${path}`, protocol: 'https:', host: 'talmud.edu.gov.il', origin: 'https://talmud.edu.gov.il' };
+    globalThis.document = { querySelector: (sel) => (sel === '[id$="tvTalmud"]' ? { querySelectorAll: () => anchors } : null), querySelectorAll: () => [], getElementById: () => null };
+    try { return await withStorages(fn); } finally { for (const [k, v] of Object.entries(prev)) { if (v === undefined) delete globalThis[k]; else globalThis[k] = v; } }
+  };
+  const depart = async () => {
+    let out = null;
+    departSetHooks({ onDone: (r) => { out = r; } });
+    await departStartRun([{ line: 1, branch: '00', identity: '012345678' }, { line: 2, branch: '16', identity: '999999998' }], {});
+    return out;
+  };
+  const report = async () => {
+    let out = null;
+    reportSetHooks({ onDone: (r) => { out = r; } });
+    await reportStart();
+    return out;
+  };
+  for (const run of [depart, report]) {
+    const other = await at('/Reports/ReportResult.aspx', run);
+    assert.deepEqual(other.map((r) => r.status), ['שגיאה', 'שגיאה'], 'כל השורות טופלו');
+    for (const r of other) assert.match(r.action, /ייתכן שלשונית אחרת של תלמו"ד פעילה באותה כניסה\. סגור אותה והרץ שוב/);
+    for (const r of await at('/StudyType/StudyTypeDetails.aspx', run)) assert.doesNotMatch(r.action, /לשונית אחרת/);
+  }
+});
+
 test('הודעות: messagesScan תחת נעילה של אחר → null, onLocked, בלי onStart, MSG.running נשאר false', async () => {
   await withStorages(async () => {
     otherTabLock();

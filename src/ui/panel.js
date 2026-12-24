@@ -13,7 +13,7 @@ import { esc, logSectionHtml, bindLogSection, stepsHtml, setStep, setStepPaused 
 import { LOGO_DATA_URI } from './logo.js';
 
 // הגרסה המלאה, זהה ל-package.json (נבדק ב-test/build.test.js): כך רואים בחלונית וביומן איזו גרסה באמת נטענה.
-export const PANEL_VERSION = '4.0.4';
+export const PANEL_VERSION = '4.0.5';
 export const PANEL_WARNING = 'הכלי לוחץ בשבילך באתר. כל פעולה היא באחריותך: בדוק את התוצאות באתר.';
 const UI_KEY = 'tt.ui';
 const tools = [];
