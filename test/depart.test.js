@@ -2,6 +2,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {
+  DEPART_ACTIONS, departCanRerun, departLeftover,
   DEPART_STATUS, DEPART_IDS, DEPART_REASONS, DEPART_TSV_HEADER, DEPART_CSV_HEADER,
   parseDepartInput, departNormalizeIdentity, analyzeDepartGrid, departActiveRowIndexes, departParseCount, departSelectRowIndex,
   departParsePostback, departStatusKey, isDepartSuccess, makeDepartResult, buildDepartTsv, buildDepartCsvRows,
@@ -144,6 +145,26 @@ test('departActiveRowIndexes: רק שורות פעילות של המזהה עצ�
   assert.deepEqual(departActiveRowIndexes(rows, '012345678'), [3, 4]);
   assert.deepEqual(departActiveRowIndexes(rows, '099999999'), []);
   assert.deepEqual(departActiveRowIndexes(null, '012345678'), []);
+});
+
+// "תקן והרץ שוב" מריץ עזיבה. מי שרישום אחד שלו הסתיים ונשאר רשום בסוג נוסף לא נכנס לשם לבד: זה היה מסיים גם את השני.
+test('departLeftover / departCanRerun: נשאר רשום בסוג נוסף, או לא ידוע איזה רישום הסתיים → לא להרצה חוזרת', () => {
+  const ended = ROW('012345678', '20/12/2026');
+  const active = ROW('012345678', '');
+  const left = departLeftover([ended, active], '012345678', 2);
+  assert.match(left.detail, /עדיין רשום בסוג לימוד/);
+  assert.equal(left.action, DEPART_ACTIONS.stillActive);
+  const unknown = departLeftover(null, '012345678', 2); // האימות לא רץ
+  assert.equal(unknown.action, DEPART_ACTIONS.checkTypes);
+  assert.equal(departLeftover([], '012345678', 2).action, DEPART_ACTIONS.checkTypes); // הרשימה חזרה ריקה
+  for (const x of [left, unknown]) assert.equal(departCanRerun({ status: DEPART_STATUS.UNVERIFIED, action: x.action }), false);
+  // העזיבה לא נרשמה בכלל, או רישום יחיד: הרצה חוזרת בטוחה ונכונה
+  assert.equal(departLeftover([active, active], '012345678', 2), null);
+  assert.equal(departLeftover([active], '012345678', 1), null);
+  assert.equal(departLeftover(null, '012345678', 1), null);
+  assert.equal(departCanRerun({ status: DEPART_STATUS.UNVERIFIED, action: DEPART_ACTIONS.unverified }), true);
+  assert.equal(departCanRerun({ status: DEPART_STATUS.NOT_FOUND, action: DEPART_ACTIONS.notFound }), true);
+  assert.equal(departCanRerun({ status: DEPART_STATUS.OK, action: '' }), false);
 });
 
 test('analyzeDepartGrid: שורת כותרת / שורות קצרות / גריד ריק נדחות', () => {

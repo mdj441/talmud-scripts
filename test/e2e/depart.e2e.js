@@ -97,18 +97,19 @@ describe('עזיבת תלמידים - סביבת דמה', () => {
   const REG = (left) => Object.assign({}, DEFAULT_00[0], { accepted: '01/09/2025' }, left ? { left } : {});
 
   test('1ב מי שעזב, חזר ועוזב שוב → "הצליח" על הרישום הפעיל; הרישום הישן לא משתנה, בשני הסדרים', async () => {
-    for (const list of [[REG('15/06/2026'), REG()], [REG(), REG('15/06/2026')]]) {
+    for (const [list, idx] of [[[REG('15/06/2026'), REG()], '1'], [[REG(), REG('15/06/2026')], '0']]) {
       const { context, page } = await session({ enrolled: { 10002: list } });
       try {
         const run = await runDepart(page, `00${T}012345678`, { startUrl: URLS.institute(99900), date: '20/12/2026', reason: '3' });
         assert.equal(run.results[0].status, 'הצליח', run.log);
+        assert.equal((run.log.match(/→ אינדקס (\d+)/) || [])[1], idx, 'נבחרה השורה הפעילה: ' + run.log);
         const db = await readMockDb(page);
         assert.deepEqual(db.enrolled['10002'].map((s) => s.left).sort(), ['15/06/2026', '20/12/2026']);
       } finally { await context.close(); }
     }
   });
 
-  test('1ג פעיל בשני סוגי לימוד → אחרי עזיבה אחת לא מדווח "הצליח"; הרצה חוזרת מסיימת', async () => {
+  test('1ג פעיל בשני סוגי לימוד → אחרי עזיבה אחת לא מדווח "הצליח"; הזנה חוזרת ביד מסיימת', async () => {
     const { context, page } = await session({ enrolled: { 10004: [REG()], 10007: [REG()] } });
     try {
       const run = await runDepart(page, `00${T}012345678`, { startUrl: URLS.institute(99900), date: '20/12/2026', reason: '3' });
@@ -118,6 +119,58 @@ describe('עזיבת תלמידים - סביבת דמה', () => {
       assert.equal(again.results[0].status, 'הצליח', again.log);
       const db = await readMockDb(page);
       assert.deepEqual([db.enrolled['10004'][0].left, db.enrolled['10007'][0].left], ['20/12/2026', '20/12/2026']);
+    } finally { await context.close(); }
+  });
+
+  test('1ד "תקן והרץ שוב" לא מסיים את הרישום השני של מי שפעיל בשני סוגי לימוד', async () => {
+    const { context, page } = await session({ enrolled: { 10004: [REG()], 10007: [REG()] } });
+    try {
+      const run = await runDepart(page, `00${T}012345678\n00${T}999999998`, { startUrl: URLS.institute(99900), date: '20/12/2026', reason: '3' });
+      assert.deepEqual(run.results.map((r) => r.status), ['עזיבה בוצעה אך לא אומתה', 'לא נמצא'], run.log);
+      assert.match(await readText(page, '#tt-depart-fix'), /תלמיד אחד/);
+      await page.click('#tt-depart-fix');
+      await page.click(SEL.start);
+      await waitForDepartDone(page);
+      const again = await readDepartResults(page);
+      assert.deepEqual(again.map((r) => r.identity), ['999999998'], 'רק מי שלא נמצא רץ שוב');
+      const db = await readMockDb(page);
+      assert.deepEqual([db.enrolled['10004'][0].left, db.enrolled['10007'][0].left || ''], ['20/12/2026', ''], 'הרישום השני נשאר פעיל');
+    } finally { await context.close(); }
+  });
+
+  test('1ה רק מי שנשאר בסוג נוסף דורש מבט → "תקן והרץ שוב" כבוי, וההוראה מסבירה', async () => {
+    const { context, page } = await session({ enrolled: { 10004: [REG()], 10007: [REG()] } });
+    try {
+      await runDepart(page, `00${T}012345678`, { startUrl: URLS.institute(99900), date: '20/12/2026', reason: '3' });
+      assert.equal(await page.isDisabled('#tt-depart-fix'), true);
+      assert.match(await readText(page, SEL.results), /אם הוא נשאר בסוג הלימוד השני, אין מה לעשות/);
+    } finally { await context.close(); }
+  });
+
+  test('1ו הודעה לא מוכרת אחרי שמירה שנקלטה, תלמיד בשני סוגים → לא "נחסם" ולא להרצה חוזרת', async () => {
+    const { context, page } = await session({ enrolled: { 10004: [REG()], 10007: [REG()] }, departSavePopup: 'שים לב: הנתונים יועברו לבדיקה' });
+    try {
+      const run = await runDepart(page, `00${T}012345678`, { startUrl: URLS.institute(99900), date: '20/12/2026', reason: '3' });
+      assert.equal(run.results[0].status, 'עזיבה בוצעה אך לא אומתה', run.log);
+      assert.match(run.results[0].detail, /עדיין רשום.*הנתונים יועברו לבדיקה/);
+      assert.equal(await page.isDisabled('#tt-depart-fix'), true);
+    } finally { await context.close(); }
+  });
+
+  test('1ז הדף נטען מחדש אחרי השמירה, תלמיד בשני סוגים → ההמשך לא מסיים את הרישום השני', async () => {
+    const { context, page } = await session({ enrolled: { 10004: [REG()], 10007: [REG()] } });
+    try {
+      const running = runDepart(page, `00${T}012345678`, { startUrl: URLS.institute(99900), date: '20/12/2026', reason: '3' });
+      running.catch(() => {}); // הטעינה מחדש עלולה לקטוע קריאה באמצע
+      for (let i = 0; i < 300; i++) { const d = await readMockDb(page).catch(() => null); if (d && d.enrolled['10004'][0].left) break; await sleep(30); }
+      await page.reload();
+      await waitForPanel(page, SEL);
+      await waitForDepartDone(page);
+      const log = await readText(page, SEL.log);
+      assert.match(log, /\[המשך\] שורה 1\/1/, 'הריצה באמת נקטעה והמשיכה: ' + log);
+      const db = await readMockDb(page);
+      assert.deepEqual([db.enrolled['10004'][0].left, db.enrolled['10007'][0].left || ''], ['20/12/2026', ''], log);
+      assert.equal((await readDepartResults(page))[0].status, 'עזיבה בוצעה אך לא אומתה', log);
     } finally { await context.close(); }
   });
 

@@ -183,7 +183,7 @@
           ctx.save();
         }
         renderResults(db, instituteId);
-        C().showMessage('הצלחה תהליך עידכון תלמיד הצליח', ['ok']);
+        C().showMessage(db.departSavePopup || 'הצלחה תהליך עידכון תלמיד הצליח', ['ok']); // departSavePopup: הודעה לא מוכרת אחרי שמירה שנקלטה
       } };
     }
 
