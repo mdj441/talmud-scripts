@@ -62,6 +62,7 @@ export const DEPART_CSV_HEADER = ['סניף', 'ת.ז.', 'סטטוס', 'פירו�
 export const DEPART_ACTIONS = {
   notFound: 'בדוק שהת.ז. והסניף נכונים. אם התלמיד רשום בסניף אחר, הרץ אותו עם הסניף הנכון',
   blocked: 'פתח את דף המוסד, לשונית "תלמידים למוסד", חפש את התלמיד ולחץ "עזיבה" ידנית. קרא את ההודעה של האתר והחלט',
+  stillActive: 'אם הוא עוזב גם את סוג הלימוד הזה, לחץ "תקן והרץ שוב" והתחל. אם לא, אין מה לעשות',
   unverified: 'חפש את התלמיד בלשונית "תלמידים למוסד" ובדוק את עמודת "תאריך עזיבה". אם היא ריקה, בצע את העזיבה ידנית',
   error: 'בצע את העזיבה ידנית באתר. אם זה חוזר, העתק את היומן (מזהים ממוסכים) ושלח',
   stopped: 'הרץ שוב את השורות שנותרו',
@@ -173,6 +174,17 @@ export function departParseCount(text) {
 
 const departNormId = (s) => String(s == null ? '' : s).trim().replace(/^0+/, '').toUpperCase();
 
+const departDateKey = (dmy) => dmy.split('/').reverse().join('');
+
+// מיקומי השורות הפעילות (בלי תאריך עזיבה) של המזהה עצמו. מי שעזב וחזר מופיע גם בשורה ישנה עם תאריך.
+export function departActiveRowIndexes(rows, identity) {
+  const target = departNormId(identity);
+  if (!Array.isArray(rows) || !target) return [];
+  return rows.map((row, i) => (Array.isArray(row) && row.length >= 10 && departNormId(row[3]) === target
+    && !String(row[9] == null ? '' : row[9]).trim() ? i : -1)).filter((i) => i !== -1);
+}
+
+// departed = אין למזהה אף שורה פעילה; departDate = תאריך העזיבה המאוחר.
 export function analyzeDepartGrid(rows, identity, count) {
   const none = { found: false, departed: false, departDate: '', matchType: null };
   if (count === 0) return none;
@@ -181,6 +193,7 @@ export function analyzeDepartGrid(rows, identity, count) {
   if (!target) return none;
   let firstDataRow = null;
   let dataRows = 0;
+  const matches = []; // תאריכי-העזיבה של כל השורות של המזהה
   for (const row of rows) {
     if (!Array.isArray(row) || row.length < 10) continue;
     const rowId = String(row[3] == null ? '' : row[3]).trim();
@@ -188,7 +201,12 @@ export function analyzeDepartGrid(rows, identity, count) {
     dataRows++;
     const departDate = String(row[9] == null ? '' : row[9]).trim();
     if (!firstDataRow) firstDataRow = { rowId, departDate };
-    if (departNormId(rowId) === target) return { found: true, departed: !!departDate, departDate, matchType: 'exact' };
+    if (departNormId(rowId) === target) matches.push(departDate);
+  }
+  if (matches.length) {
+    const departed = matches.every(Boolean);
+    const departDate = departed ? matches.reduce((a, b) => (departDateKey(b) > departDateKey(a) ? b : a)) : '';
+    return { found: true, departed, departDate, matchType: 'exact' };
   }
   // count=1 ובלי התאמה (למשל ריפוד שונה) → השורה היחידה, כמו בישן
   if (firstDataRow && (count === 1 || (count == null && dataRows === 1))) {
@@ -481,17 +499,19 @@ function departSearchFailReason(res) {
   return res.reason || 'החיפוש לא הופעל';
 }
 
-// שלב 4 (ישן selectFirstActiveRow 221-272): שורת-הנתונים הראשונה → selectedRowStudents(N)
+// שלב 4 (ישן selectFirstActiveRow 221-272): השורה הפעילה הראשונה של המזהה (ובהתאמה לפי שורה יחידה: שורת-הנתונים
+// הראשונה) → selectedRowStudents(N)
 // (הפונקציה של האתר, בלי eval) → תיבת-הסימון (postback שמאפשר את "עזיבה" בצד השרת) →
 // המתנה שהכפתור יתאפשר, עם גיבוי של קריאה ישירה. אם עדיין מנוטרל: ממשיכים בכל זאת (כמו בישן).
-async function departSelectFirstActiveRow() {
+async function departSelectFirstActiveRow(identity) {
   const grid = $el(DEPART_IDS.grid);
   if (!grid) return { ok: false, reason: 'הגריד לא נמצא' };
-  let dataRow = null;
-  for (const tr of Array.from(grid.querySelectorAll('tr'))) {
+  const trs = Array.from(grid.querySelectorAll('tr'));
+  const active = departActiveRowIndexes(departReadGridRows(), identity);
+  const dataRow = active.length ? trs[active[0]] : trs.find((tr) => {
     const cells = tr.querySelectorAll('td');
-    if (cells.length >= 10 && ((cells[3].textContent || '').trim())) { dataRow = tr; break; }
-  }
+    return cells.length >= 10 && !!(cells[3].textContent || '').trim();
+  });
   if (!dataRow) return { ok: false, reason: 'לא נמצאה שורת-נתונים בגריד' };
 
   const trOnclick = dataRow.getAttribute('onclick') || '';
@@ -591,13 +611,14 @@ async function departProcessStudent(task, gen) {
   const analysis = analyzeDepartGrid(departReadGridRows(), identity, search.count);
   log(`[גריד] found=${analysis.found} departed=${analysis.departed} date="${analysis.departDate}"${analysis.matchType === 'single-row-fallback' ? ' (שורה יחידה)' : ''}`);
   if (!analysis.found) return mk(DEPART_STATUS.NOT_FOUND, search.countText, DEPART_ACTIONS.notFound);
+  const activeBefore = departActiveRowIndexes(departReadGridRows(), identity).length;
   if (analysis.departed) return mk(`${DEPART_STATUS.ALREADY} (${analysis.departDate})`, '', '');
 
   // נקודת-עצירה לפני החלק ההרסני (כמו בישן)
   departCheckStop('before-depart', gen);
 
   // שלב 4: בחירת השורה
-  const sel = await departSelectFirstActiveRow();
+  const sel = await departSelectFirstActiveRow(identity);
   if (!sel.ok) return mk(DEPART_STATUS.ERROR, sel.reason, DEPART_ACTIONS.error);
 
   // שלב 5: "עזיבה" (postback דרך ה-href, בלי eval)
@@ -695,6 +716,14 @@ async function departProcessStudent(task, gen) {
     log(`[אימות] departed=${v.departed} date="${v.departDate}"`);
     if (v.departed) { log('◀ הצליח'); return mk(DEPART_STATUS.OK, softConfirm ? `אושר "המשך": ${softConfirm}` : '', ''); }
     if (saveBlocked) return mk(`${DEPART_STATUS.BLOCKED}: ${saveBlocked}`, saveBlocked, DEPART_ACTIONS.blocked);
+    // רשום בכמה סוגי לימוד: הרישום שנבחר הסתיים, אבל נשאר רישום פעיל אחר. לא "הצליח", כי התלמיד עדיין רשום.
+    const rowsNow = verify.executed ? departReadGridRows() : [];
+    const left = departActiveRowIndexes(rowsNow, identity);
+    if (left.length && left.length < activeBefore) {
+      const types = left.map((i) => rowsNow[i][7]).filter(Boolean).join(', ');
+      log(`◀ עדיין רשום בסוג לימוד ${types || '?'}`);
+      return mk(DEPART_STATUS.UNVERIFIED, `רישום אחד הסתיים, אבל התלמיד עדיין רשום בסוג לימוד ${types || 'נוסף'}`, DEPART_ACTIONS.stillActive);
+    }
     return mk(DEPART_STATUS.UNVERIFIED, verify.executed ? (softConfirm || '') : departSearchFailReason(verify), DEPART_ACTIONS.unverified);
   } finally {
     // ניסיון שהוחלף (דור ישן) לא נוגע בדף: המודאל שהוא השאיר נסגר על-ידי departRunAttempt, לא כאן

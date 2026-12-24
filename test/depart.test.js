@@ -3,7 +3,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {
   DEPART_STATUS, DEPART_IDS, DEPART_REASONS, DEPART_TSV_HEADER, DEPART_CSV_HEADER,
-  parseDepartInput, departNormalizeIdentity, analyzeDepartGrid, departParseCount, departSelectRowIndex,
+  parseDepartInput, departNormalizeIdentity, analyzeDepartGrid, departActiveRowIndexes, departParseCount, departSelectRowIndex,
   departParsePostback, departStatusKey, isDepartSuccess, makeDepartResult, buildDepartTsv, buildDepartCsvRows,
   buildDepartReport, summarizeDepartResults, departIsValidDate, departQueueIsStale, departTodayDMY,
   departHasSavedQueue, departIsRunning, departGetResults,
@@ -123,6 +123,27 @@ test('analyzeDepartGrid: count=1 ובלי התאמה → השורה היחידה
 test('analyzeDepartGrid: בלי תווית ספירה (null) ושתי שורות → רק התאמה מדויקת', () => {
   assert.equal(analyzeDepartGrid(GRID, '099999999', null).found, false);
   assert.equal(analyzeDepartGrid(GRID, '023456789', null).departed, true);
+});
+
+// מי שעזב, חזר ועוזב שוב: ברשימה שורה ישנה עם תאריך ולידה שורה פעילה. השורה הפעילה קובעת, בכל סדר.
+test('analyzeDepartGrid: שורה ישנה שהסתיימה ליד שורה פעילה → לא "עזב", בשני הסדרים', () => {
+  const ended = ROW('012345678', '15/06/2026');
+  const active = ROW('012345678', '');
+  for (const rows of [[ended, active], [active, ended]]) {
+    assert.deepEqual(analyzeDepartGrid(rows, '012345678', 2), { found: true, departed: false, departDate: '', matchType: 'exact' });
+  }
+});
+
+test('analyzeDepartGrid: כל השורות הסתיימו → "עזב", עם התאריך המאוחר', () => {
+  const rows = [ROW('012345678', '20/12/2026'), ROW('012345678', '15/06/2026'), ROW('012345678', '31/01/2025')];
+  assert.deepEqual(analyzeDepartGrid(rows, '012345678', 3), { found: true, departed: true, departDate: '20/12/2026', matchType: 'exact' });
+});
+
+test('departActiveRowIndexes: רק שורות פעילות של המזהה עצמו, לפי מיקומן ברשימה', () => {
+  const rows = [[], ROW('023456789', ''), ROW('012345678', '15/06/2026'), ROW('12345678', ''), ROW('012345678', '')];
+  assert.deepEqual(departActiveRowIndexes(rows, '012345678'), [3, 4]);
+  assert.deepEqual(departActiveRowIndexes(rows, '099999999'), []);
+  assert.deepEqual(departActiveRowIndexes(null, '012345678'), []);
 });
 
 test('analyzeDepartGrid: שורת כותרת / שורות קצרות / גריד ריק נדחות', () => {

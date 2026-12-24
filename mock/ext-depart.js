@@ -176,7 +176,7 @@
     if (target === 'ctl00$ContentPlaceHolder1$btnSaveTab3') {
       return { kind: 'async', apply: () => {
         if (pendingDepart) {
-          const row = (db.enrolled[pendingDepart.stId] || []).find((s) => D().norm(s.id) === D().norm(pendingDepart.id));
+          const row = (db.enrolled[pendingDepart.stId] || []).find((s) => D().norm(s.id) === D().norm(pendingDepart.id) && !s.left); // הרישום הפעיל, לא רישום ישן שהסתיים
           if (row) { row.left = pendingDepart.date; row.leaveReason = pendingDepart.reason; }
           D().log(db, `depart ${pendingDepart.id} saved left=${pendingDepart.date}`);
           pendingDepart = null;

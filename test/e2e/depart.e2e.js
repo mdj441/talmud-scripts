@@ -94,6 +94,33 @@ describe('עזיבת תלמידים - סביבת דמה', () => {
     } finally { await context.close(); }
   });
 
+  const REG = (left) => Object.assign({}, DEFAULT_00[0], { accepted: '01/09/2025' }, left ? { left } : {});
+
+  test('1ב מי שעזב, חזר ועוזב שוב → "הצליח" על הרישום הפעיל; הרישום הישן לא משתנה, בשני הסדרים', async () => {
+    for (const list of [[REG('15/06/2026'), REG()], [REG(), REG('15/06/2026')]]) {
+      const { context, page } = await session({ enrolled: { 10002: list } });
+      try {
+        const run = await runDepart(page, `00${T}012345678`, { startUrl: URLS.institute(99900), date: '20/12/2026', reason: '3' });
+        assert.equal(run.results[0].status, 'הצליח', run.log);
+        const db = await readMockDb(page);
+        assert.deepEqual(db.enrolled['10002'].map((s) => s.left).sort(), ['15/06/2026', '20/12/2026']);
+      } finally { await context.close(); }
+    }
+  });
+
+  test('1ג פעיל בשני סוגי לימוד → אחרי עזיבה אחת לא מדווח "הצליח"; הרצה חוזרת מסיימת', async () => {
+    const { context, page } = await session({ enrolled: { 10004: [REG()], 10007: [REG()] } });
+    try {
+      const run = await runDepart(page, `00${T}012345678`, { startUrl: URLS.institute(99900), date: '20/12/2026', reason: '3' });
+      assert.equal(run.results[0].status, 'עזיבה בוצעה אך לא אומתה', run.log);
+      assert.match(run.results[0].detail, /עדיין רשום.*720/, run.results[0].detail);
+      const again = await runDepart(page, `00${T}012345678`, { startUrl: URLS.institute(99900), date: '20/12/2026', reason: '3' });
+      assert.equal(again.results[0].status, 'הצליח', again.log);
+      const db = await readMockDb(page);
+      assert.deepEqual([db.enrolled['10004'][0].left, db.enrolled['10007'][0].left], ['20/12/2026', '20/12/2026']);
+    } finally { await context.close(); }
+  });
+
   test('2 ת.ז. שאינה במוסד → "לא נמצא" עם הוראה בדוח, בלי שינוי במסד', async () => {
     const { context, page } = await session();
     try {
